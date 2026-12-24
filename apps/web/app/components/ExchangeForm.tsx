@@ -28,7 +28,30 @@ type SaveComparisonResponse = {
   success: boolean;
   error?: string;
 };
+function getRateAgeDays(date: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    return null;
+  }
 
+  const rateDay = Date.parse(`${date}T00:00:00Z`);
+
+  if (
+    !Number.isFinite(rateDay) ||
+    new Date(rateDay).toISOString().slice(0, 10) !== date
+  ) {
+    return null;
+  }
+
+  const today = new Date();
+
+  const todayUtc = Date.UTC(
+    today.getUTCFullYear(),
+    today.getUTCMonth(),
+    today.getUTCDate()
+  );
+
+  return Math.floor((todayUtc - rateDay) / 86400000);
+}
 export default function ExchangeForm() {
   const [amount, setAmount] = useState("1000");
   const [fromCurrency, setFromCurrency] = useState("CAD");
@@ -357,39 +380,62 @@ export default function ExchangeForm() {
                         Reference-rate components:
                       </p>
 
-                      {rateComponents.map((component, index) => (
-                        <p
-                          key={`${component.from}-${component.to}-${index}`}
-                          className="text-sm text-gray-500"
-                        >
-                          {component.from} → {component.to} ({component.source}):{" "}
-                          {component.date}
-                        </p>
-                      ))}
+                      {rateComponents.map((component, index) => {
+                        const ageDays = getRateAgeDays(component.date);
+
+                        const freshness =
+                          ageDays === null
+                            ? "Invalid reference date"
+                            : ageDays < 0
+                              ? "Future-dated reference rate"
+                              : ageDays > 2
+                                ? `${ageDays} days old — outdated`
+                                : "Up to date";
+
+                        const freshnessClass =
+                          ageDays === null || ageDays < 0 || ageDays > 2
+                            ? "text-amber-700"
+                            : "text-green-700";
+
+                        return (
+                          <p
+                            key={`${component.from}-${component.to}-${index}`}
+                            className="text-sm text-gray-500"
+                          >
+                            {component.from} → {component.to} ({component.source}):{" "}
+                            {component.date}
+                            <span className={`ml-2 font-medium ${freshnessClass}`}>
+                              ({freshness})
+                            </span>
+                          </p>
+                        );
+                      })}
                     </div>
                   )}
                   {(() => {
-                    const rateDay = Date.parse(`${rateDate}T00:00:00Z`);
-                    const today = new Date();
-                    const todayUtc = Date.UTC(
-                      today.getUTCFullYear(),
-                      today.getUTCMonth(),
-                      today.getUTCDate()
-                    );
+                    const ageDays = getRateAgeDays(rateDate);
 
-                    const ageDays = Math.floor(
-                      (todayUtc - rateDay) / 86400000
-                    );
-
-                    return (
-                      Number.isFinite(ageDays) &&
-                      ageDays > 2 && (
+                    if (ageDays === null || ageDays < 0) {
+                      return (
                         <p className="text-sm text-amber-700">
-                          This reference rate is more than 2 days old.
-                          Provider quotes may use newer rates.
+                          The reference rate date could not be verified.
+                          Please check provider quotes for current rates.
                         </p>
-                      )
-                    );
+                      );
+                    }
+
+                    if (ageDays > 2) {
+                      return (
+                        <p className="text-sm text-amber-700">
+                          {rateComponents.length > 1
+                            ? `The oldest reference-rate component is ${ageDays} days old.`
+                            : `This reference rate is ${ageDays} days old.`}
+                          {" "}Provider quotes may use newer rates.
+                        </p>
+                      );
+                    }
+
+                    return null;
                   })()}
                 </div>
               )}
