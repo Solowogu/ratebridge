@@ -1,5 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
-
+import { NextRequest, NextResponse } from "next/server.js";
 type FrankfurterRateResponse = {
   date: string;
   base: string;
@@ -58,9 +57,41 @@ async function fetchRate(
     const data =
       (await response.json()) as FrankfurterRateResponse;
 
-    if (typeof data.rate !== "number") {
+    if (
+      typeof data.rate !== "number" ||
+      !Number.isFinite(data.rate) ||
+      data.rate <= 0
+    ) {
       throw new Error(
-        `No rate was found for ${from} to ${to}.`
+        `An invalid exchange rate was returned for ${from} to ${to}.`
+      );
+    }
+
+    if (
+      typeof data.date !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(data.date)
+    ) {
+      throw new Error(
+        `An invalid reference date was returned for ${from} to ${to}.`
+      );
+    }
+
+    const rateDate = Date.parse(`${data.date}T00:00:00Z`);
+
+    if (
+      !Number.isFinite(rateDate) ||
+      new Date(rateDate).toISOString().slice(0, 10) !== data.date
+    ) {
+      throw new Error(
+        `An invalid reference date was returned for ${from} to ${to}.`
+      );
+    }
+
+    const todayUtc = new Date().toISOString().slice(0, 10);
+
+    if (data.date > todayUtc) {
+      throw new Error(
+        `A future-dated reference rate was returned for ${from} to ${to}.`
       );
     }
 
@@ -145,7 +176,10 @@ export async function GET(request: NextRequest) {
         };
       }
 
-      source = "Frankfurter and Central Bank of Nigeria";
+      source =
+        from === "USD"
+          ? "Central Bank of Nigeria"
+          : "Frankfurter and Central Bank of Nigeria";
     } else if (from === "NGN") {
       const usdToNgn = await fetchRate("USD", "NGN", "CBN");
       components.push({
@@ -176,7 +210,10 @@ export async function GET(request: NextRequest) {
         };
       }
 
-      source = "Frankfurter and Central Bank of Nigeria";
+      source =
+        to === "USD"
+          ? "Central Bank of Nigeria"
+          : "Frankfurter and Central Bank of Nigeria";
     } else {
       result = await fetchRate(from, to);
     }
