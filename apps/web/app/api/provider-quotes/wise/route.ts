@@ -1,10 +1,25 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { getWiseQuote } from "../../../lib/providers";
+import { validateProviderQuote } from "../../../lib/providers/validation";
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+
+    if (
+      !body ||
+      typeof body !== "object" ||
+      Array.isArray(body)
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Invalid JSON request body.",
+        },
+        { status: 400 }
+      );
+    }
 
     const {
       fromCurrency,
@@ -14,26 +29,30 @@ export async function POST(request: NextRequest) {
 
     if (
       typeof fromCurrency !== "string" ||
+      !/^[A-Za-z]{3}$/.test(fromCurrency.trim()) ||
       typeof toCurrency !== "string" ||
-      typeof amount !== "number"
+      !/^[A-Za-z]{3}$/.test(toCurrency.trim()) ||
+      typeof amount !== "number" ||
+      !Number.isFinite(amount) ||
+      amount <= 0
     ) {
       return NextResponse.json(
         {
           success: false,
           error:
-            "Please provide fromCurrency, toCurrency and amount.",
+            "Please provide valid fromCurrency, toCurrency, and amount.",
         },
-        {
-          status: 400,
-        }
+        { status: 400 }
       );
     }
 
-    const quote = await getWiseQuote(
-      fromCurrency,
-      toCurrency,
+    const rawQuote = await getWiseQuote(
+      fromCurrency.trim().toUpperCase(),
+      toCurrency.trim().toUpperCase(),
       amount
     );
+
+    const quote = validateProviderQuote(rawQuote, "Wise");
 
     return NextResponse.json({
       success: true,
@@ -45,14 +64,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         success: false,
-        error:
-          error instanceof Error
-            ? error.message
-            : "Unable to retrieve Wise quote.",
+        error: "Unable to retrieve Wise quote.",
       },
-      {
-        status: 500,
-      }
+      { status: 500 }
     );
   }
 }

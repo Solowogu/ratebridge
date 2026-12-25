@@ -10,6 +10,7 @@ import { getMoneyGramQuote } from "./moneygram";
 import { getWesternUnionQuote } from "./westernunion";
 
 import type { ProviderQuote } from "./types";
+import { validateProviderQuote } from "./validation";
 
 type ProviderAdapter = {
   name: string;
@@ -23,7 +24,7 @@ const providerAdapters: ProviderAdapter[] = [
   { name: "Wise", getQuote: getWiseQuote },
   // OFX temporarily disabled pending production API approval.
   // { name: "OFX", getQuote: getOFXQuote },
-  { name: "XE", getQuote: getXEQuote },
+  { name: "Xe Money Transfer", getQuote: getXEQuote },
   { name: "Remitly", getQuote: getRemitlyQuote },
   { name: "WorldRemit", getQuote: getWorldRemitQuote },
   { name: "LemFi", getQuote: getLemFiQuote },
@@ -47,11 +48,17 @@ export async function getProviderQuotes(
   quotes: ProviderQuote[];
   unavailableProviders: string[];
 }> {
-  const results = await Promise.allSettled(
-   providerAdapters.map((adapter) =>
-  adapter.getQuote(fromCurrency, toCurrency, amount)
-)
-  );
+ const results = await Promise.allSettled(
+  providerAdapters.map(async (adapter) => {
+    const quote = await adapter.getQuote(
+      fromCurrency,
+      toCurrency,
+      amount
+    );
+
+    return validateProviderQuote(quote, adapter.name);
+  })
+);
 
   const quotes: ProviderQuote[] = [];
   const unavailableProviders: string[] = [];
