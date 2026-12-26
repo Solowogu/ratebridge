@@ -11,32 +11,61 @@ import { getWesternUnionQuote } from "./westernunion";
 
 import type { ProviderQuote } from "./types";
 import { validateProviderQuote } from "./validation";
+import { getReferenceRate } from "../exchange-rates";
 
 type ProviderAdapter = {
   name: string;
+  requiresReferenceRate?: boolean;
   getQuote: (
     fromCurrency: string,
     toCurrency: string,
-    amount: number
+    amount: number,
+    sharedReferenceRate?: number
   ) => Promise<ProviderQuote>;
 };
 const providerAdapters: ProviderAdapter[] = [
   { name: "Wise", getQuote: getWiseQuote },
   // OFX temporarily disabled pending production API approval.
   // { name: "OFX", getQuote: getOFXQuote },
-  { name: "Xe Money Transfer", getQuote: getXEQuote },
-  { name: "Remitly", getQuote: getRemitlyQuote },
-  { name: "WorldRemit", getQuote: getWorldRemitQuote },
-  { name: "LemFi", getQuote: getLemFiQuote },
-  { name: "CadRemit", getQuote: getCadRemitQuote },
+  {
+    name: "Xe Money Transfer",
+    getQuote: getXEQuote,
+    requiresReferenceRate: true,
+  },
+  {
+    name: "Remitly",
+    getQuote: getRemitlyQuote,
+    requiresReferenceRate: true,
+  },
+  {
+    name: "WorldRemit",
+    getQuote: getWorldRemitQuote,
+    requiresReferenceRate: true,
+  },
+  {
+    name: "LemFi",
+    getQuote: getLemFiQuote,
+    requiresReferenceRate: true,
+  },
+  {
+    name: "CadRemit",
+    getQuote: getCadRemitQuote,
+    requiresReferenceRate: true,
+  },
   {
     name: "CurrencyFair",
     getQuote: getCurrencyFairQuote,
+    requiresReferenceRate: true,
   },
-  { name: "MoneyGram", getQuote: getMoneyGramQuote },
+  {
+    name: "MoneyGram",
+    getQuote: getMoneyGramQuote,
+    requiresReferenceRate: true,
+  },
   {
     name: "Western Union",
     getQuote: getWesternUnionQuote,
+    requiresReferenceRate: true,
   },
 ];
 
@@ -48,17 +77,30 @@ export async function getProviderQuotes(
   quotes: ProviderQuote[];
   unavailableProviders: string[];
 }> {
- const results = await Promise.allSettled(
-  providerAdapters.map(async (adapter) => {
-    const quote = await adapter.getQuote(
-      fromCurrency,
-      toCurrency,
-      amount
-    );
 
-    return validateProviderQuote(quote, adapter.name);
-  })
-);
+  const sharedReferenceRate = getReferenceRate(
+    fromCurrency,
+    toCurrency
+  );
+
+  const results = await Promise.allSettled(
+    providerAdapters.map(async (adapter) => {
+      const quote = adapter.requiresReferenceRate
+        ? await adapter.getQuote(
+            fromCurrency,
+            toCurrency,
+            amount,
+            await sharedReferenceRate
+          )
+        : await adapter.getQuote(
+            fromCurrency,
+            toCurrency,
+            amount
+          );
+
+      return validateProviderQuote(quote, adapter.name);
+    })
+  );
 
   const quotes: ProviderQuote[] = [];
   const unavailableProviders: string[] = [];

@@ -4,7 +4,8 @@ import { getReferenceRate } from "../exchange-rates";
 export async function getCadRemitQuote(
   fromCurrency: string,
   toCurrency: string,
-  amount: number
+  amount: number,
+  sharedReferenceRate?: number
 ): Promise<ProviderQuote> {
   if (
     !fromCurrency ||
@@ -15,10 +16,16 @@ export async function getCadRemitQuote(
     throw new Error("Invalid CadRemit quote request.");
   }
 
-  const referenceRate = await getReferenceRate(
-    fromCurrency.toUpperCase(),
-    toCurrency.toUpperCase()
-  );
+  const referenceRate =
+    sharedReferenceRate ??
+    (await getReferenceRate(
+      fromCurrency.toUpperCase(),
+      toCurrency.toUpperCase()
+    ));
+
+  if (!Number.isFinite(referenceRate) || referenceRate <= 0) {
+    throw new Error("Invalid CadRemit reference exchange rate.");
+  }
 
   // Estimated CadRemit pricing.
   // Replace with official/live provider data when available.
@@ -26,15 +33,15 @@ export async function getCadRemitQuote(
   const fee = 0;
 
   return {
-  provider: "CadRemit",
-  rate: estimatedRate,
-  fee,
-  recipientReceives:
-    Math.max(amount - fee, 0) * estimatedRate,
-  deliveryTime: "Instant to 2 days",
-  isLive: false,
-  quoteType: "estimated",
-  updatedAt: new Date().toISOString(),
-  source: "PagoSync estimate",
-};
+    provider: "CadRemit",
+    rate: estimatedRate,
+    fee,
+    recipientReceives:
+      Math.max(amount - fee, 0) * estimatedRate,
+    deliveryTime: "Instant to 2 days",
+    isLive: false,
+    quoteType: "estimated",
+    updatedAt: new Date().toISOString(),
+    source: "PagoSync estimate",
+  };
 }

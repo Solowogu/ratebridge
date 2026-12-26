@@ -4,7 +4,8 @@ import { getReferenceRate } from "../exchange-rates";
 export async function getRemitlyQuote(
   fromCurrency: string,
   toCurrency: string,
-  amount: number
+  amount: number,
+  sharedReferenceRate?: number
 ): Promise<ProviderQuote> {
   if (
     !fromCurrency ||
@@ -15,10 +16,16 @@ export async function getRemitlyQuote(
     throw new Error("Invalid Remitly quote request.");
   }
 
-  const referenceRate = await getReferenceRate(
-    fromCurrency.toUpperCase(),
-    toCurrency.toUpperCase()
-  );
+  const referenceRate =
+    sharedReferenceRate ??
+    (await getReferenceRate(
+      fromCurrency.toUpperCase(),
+      toCurrency.toUpperCase()
+    ));
+
+  if (!Number.isFinite(referenceRate) || referenceRate <= 0) {
+    throw new Error("Invalid Remitly reference exchange rate.");
+  }
 
   const estimatedRate = referenceRate * 0.99;
   const fee = 3.99;

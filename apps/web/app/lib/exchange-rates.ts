@@ -10,8 +10,12 @@ export async function getReferenceRate(
   fromCurrency: string,
   toCurrency: string
 ): Promise<number> {
-  const from = fromCurrency.toUpperCase();
-  const to = toCurrency.toUpperCase();
+  const from = fromCurrency.trim().toUpperCase();
+  const to = toCurrency.trim().toUpperCase();
+
+  if (!/^[A-Z]{3}$/.test(from) || !/^[A-Z]{3}$/.test(to)) {
+    throw new Error("Invalid reference exchange-rate currency codes.");
+  }
 
   if (from === to) {
     return 1;
@@ -29,6 +33,7 @@ export async function getReferenceRate(
 
   const response = await fetch(apiUrl, {
     cache: "no-store",
+    signal: AbortSignal.timeout(5000),
   });
 
   const data = (await response.json()) as ExchangeRateResponse;
@@ -42,9 +47,14 @@ export async function getReferenceRate(
     throw new Error("Unable to retrieve reference exchange rate.");
   }
 
+  if (data.base_code !== from || data.target_code !== to) {
+    throw new Error("Reference exchange-rate currency pair mismatch.");
+  }
+
   if (
     typeof data.conversion_rate !== "number" ||
-    !Number.isFinite(data.conversion_rate)
+    !Number.isFinite(data.conversion_rate) ||
+    data.conversion_rate <= 0
   ) {
     throw new Error("Invalid reference exchange rate.");
   }

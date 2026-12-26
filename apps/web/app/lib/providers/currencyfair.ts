@@ -4,7 +4,8 @@ import { getReferenceRate } from "../exchange-rates";
 export async function getCurrencyFairQuote(
   fromCurrency: string,
   toCurrency: string,
-  amount: number
+  amount: number,
+  sharedReferenceRate?: number
 ): Promise<ProviderQuote> {
   if (
     !fromCurrency ||
@@ -15,10 +16,16 @@ export async function getCurrencyFairQuote(
     throw new Error("Invalid CurrencyFair quote request.");
   }
 
-  const referenceRate = await getReferenceRate(
-    fromCurrency.toUpperCase(),
-    toCurrency.toUpperCase()
-  );
+  const referenceRate =
+    sharedReferenceRate ??
+    (await getReferenceRate(
+      fromCurrency.toUpperCase(),
+      toCurrency.toUpperCase()
+    ));
+
+  if (!Number.isFinite(referenceRate) || referenceRate <= 0) {
+    throw new Error("Invalid CurrencyFair reference exchange rate.");
+  }
 
   // Estimated CurrencyFair pricing.
   // Replace with official/live provider data when available.

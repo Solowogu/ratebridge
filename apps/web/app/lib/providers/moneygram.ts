@@ -4,7 +4,8 @@ import { getReferenceRate } from "../exchange-rates";
 export async function getMoneyGramQuote(
   fromCurrency: string,
   toCurrency: string,
-  amount: number
+  amount: number,
+  sharedReferenceRate?: number
 ): Promise<ProviderQuote> {
   if (
     !fromCurrency ||
@@ -15,10 +16,16 @@ export async function getMoneyGramQuote(
     throw new Error("Invalid MoneyGram quote request.");
   }
 
-  const referenceRate = await getReferenceRate(
-    fromCurrency.toUpperCase(),
-    toCurrency.toUpperCase()
-  );
+  const referenceRate =
+    sharedReferenceRate ??
+    (await getReferenceRate(
+      fromCurrency.toUpperCase(),
+      toCurrency.toUpperCase()
+    ));
+
+  if (!Number.isFinite(referenceRate) || referenceRate <= 0) {
+    throw new Error("Invalid MoneyGram reference exchange rate.");
+  }
 
   // Estimated MoneyGram pricing.
   // Replace with official/live provider data when available.

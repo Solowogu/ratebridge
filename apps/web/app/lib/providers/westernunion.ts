@@ -4,7 +4,8 @@ import { getReferenceRate } from "../exchange-rates";
 export async function getWesternUnionQuote(
   fromCurrency: string,
   toCurrency: string,
-  amount: number
+  amount: number,
+  sharedReferenceRate?: number
 ): Promise<ProviderQuote> {
   if (
     !fromCurrency ||
@@ -15,10 +16,16 @@ export async function getWesternUnionQuote(
     throw new Error("Invalid Western Union quote request.");
   }
 
-  const referenceRate = await getReferenceRate(
-    fromCurrency.toUpperCase(),
-    toCurrency.toUpperCase()
-  );
+  const referenceRate =
+    sharedReferenceRate ??
+    (await getReferenceRate(
+      fromCurrency.toUpperCase(),
+      toCurrency.toUpperCase()
+    ));
+
+  if (!Number.isFinite(referenceRate) || referenceRate <= 0) {
+    throw new Error("Invalid Western Union reference exchange rate.");
+  }
 
   // Estimated Western Union pricing.
   // Replace with official/live provider data when available.
