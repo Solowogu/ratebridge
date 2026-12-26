@@ -38,8 +38,8 @@ export async function getWiseQuote(
   amount: number
 ): Promise<ProviderQuote> {
   if (
-    !fromCurrency ||
-    !toCurrency ||
+    typeof fromCurrency !== "string" ||
+    typeof toCurrency !== "string" ||
     !Number.isFinite(amount) ||
     amount <= 0
   ) {
@@ -52,52 +52,133 @@ export async function getWiseQuote(
   const targetCurrency =
     toCurrency.trim().toUpperCase();
 
-  const response = await fetch(
-    "https://api.wise.com/2026Q3/quotes",
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        sourceCurrency,
-        targetCurrency,
-        sourceAmount: amount,
-      }),
-      cache: "no-store",
-    }
-  );
+  if (
+    !/^[A-Z]{3}$/.test(sourceCurrency) ||
+    !/^[A-Z]{3}$/.test(targetCurrency)
+  ) {
+    throw new Error("Invalid Wise currency codes.");
+  }
 
-  if (!response.ok) {
-    const errorBody = await response.text();
+  const signal = AbortSignal.timeout(8000);
 
-    console.error(
-      "Wise quote request failed:",
-      response.status,
-      errorBody
+  let response: Response;
+
+  try {
+    response = await fetch(
+      "https://api.wise.com/2026Q3/quotes",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          sourceCurrency,
+          targetCurrency,
+          sourceAmount: amount,
+        }),
+        cache: "no-store",
+        signal,
+      }
     );
+  } catch (error) {
+    const timedOut =
+      signal.aborted ||
+      (error instanceof Error &&
+        error.name === "TimeoutError");
+
+    console.error("Wise API connection failed:", {
+      provider: "Wise",
+      reason: timedOut ? "timeout" : "network_error",
+      sourceCurrency,
+      targetCurrency,
+    });
 
     throw new Error(
-      "Unable to retrieve a Wise quote."
+      timedOut
+        ? "Wise quote request timed out."
+        : "Unable to connect to the Wise API."
     );
   }
 
-  const quote =
-    (await response.json()) as WiseQuoteResponse;
+  if (!response.ok) {
+    console.error("Wise quote request failed:", {
+      provider: "Wise",
+      status: response.status,
+      sourceCurrency,
+      targetCurrency,
+    });
+
+    throw new Error(
+      `Unable to retrieve a Wise quote (HTTP ${response.status}).`
+    );
+  }
+
+  let data: unknown;
+
+  try {
+    data = await response.json();
+  } catch (error) {
+    const timedOut =
+      signal.aborted ||
+      (error instanceof Error &&
+        error.name === "TimeoutError");
+
+    console.error("Wise API response failed:", {
+      provider: "Wise",
+      reason: timedOut
+        ? "timeout"
+        : error instanceof SyntaxError
+          ? "invalid_json"
+          : "response_read_error",
+      sourceCurrency,
+      targetCurrency,
+    });
+
+    throw new Error(
+      timedOut
+        ? "Wise quote response timed out."
+        : "Unable to read the Wise quote response."
+    );
+  }
+  if (
+    typeof data !== "object" ||
+    data === null ||
+    Array.isArray(data)
+  ) {
+    throw new Error(
+      "Wise returned an invalid response structure."
+    );
+  }
+
+  const quote = data as WiseQuoteResponse;
 
   if (
     typeof quote.rate !== "number" ||
-    !Number.isFinite(quote.rate)
+    !Number.isFinite(quote.rate) ||
+    quote.rate <= 0
   ) {
     throw new Error(
       "Wise returned an invalid exchange rate."
     );
   }
 
+  if (!Array.isArray(quote.paymentOptions)) {
+    throw new Error(
+      "Wise returned invalid payment options."
+    );
+  }
+
   const enabledOptions =
-    quote.paymentOptions?.filter(
-      (option) => !option.disabled
-    ) ?? [];
+    quote.paymentOptions.filter(
+      (option) =>
+        typeof option === "object" &&
+        option !== null &&
+        !Array.isArray(option) &&
+        (
+          option.disabled === false ||
+          option.disabled === undefined
+        )
+    );
 
   const preferredOption =
     enabledOptions.find(
@@ -116,29 +197,58 @@ export async function getWiseQuote(
     );
   }
 
- const fee =
-  preferredOption.fee?.total ??
-  preferredOption.price?.total?.value?.amount;
+  if (
+    (quote.sourceCurrency !== undefined &&
+      quote.sourceCurrency !== sourceCurrency) ||
+    (quote.targetCurrency !== undefined &&
+      quote.targetCurrency !== targetCurrency) ||
+    (preferredOption.sourceCurrency !== undefined &&
+      preferredOption.sourceCurrency !== sourceCurrency) ||
+    (preferredOption.targetCurrency !== undefined &&
+      preferredOption.targetCurrency !== targetCurrency)
+  ) {
+    throw new Error(
+      "Wise returned a mismatched currency pair."
+    );
+  }
 
-if (
-  typeof fee !== "number" ||
-  !Number.isFinite(fee) ||
-  fee < 0
-) {
-  throw new Error("Wise returned an invalid transfer fee.");
-}
+  if (
+    quote.sourceAmount !== undefined &&
+    (
+      typeof quote.sourceAmount !== "number" ||
+      !Number.isFinite(quote.sourceAmount) ||
+      quote.sourceAmount <= 0 ||
+      Math.abs(quote.sourceAmount - amount) > 0.000001
+    )
+  ) {
+    throw new Error(
+      "Wise returned a mismatched source amount."
+    );
+  }
+
+  const fee =
+    preferredOption.fee?.total ??
+    preferredOption.price?.total?.value?.amount;
+
+  if (
+    typeof fee !== "number" ||
+    !Number.isFinite(fee) ||
+    fee < 0
+  ) {
+    throw new Error("Wise returned an invalid transfer fee.");
+  }
 
   const recipientReceives = preferredOption.targetAmount;
 
-if (
-  typeof recipientReceives !== "number" ||
-  !Number.isFinite(recipientReceives) ||
-  recipientReceives <= 0
-) {
-  throw new Error(
-    "Wise returned an invalid recipient amount."
-  );
-}
+  if (
+    typeof recipientReceives !== "number" ||
+    !Number.isFinite(recipientReceives) ||
+    recipientReceives <= 0
+  ) {
+    throw new Error(
+      "Wise returned an invalid recipient amount."
+    );
+  }
   let deliveryTime =
     "Check Wise for delivery estimate";
 
@@ -170,7 +280,7 @@ if (
     rate: quote.rate,
     fee,
     recipientReceives,
-        deliveryTime,
+    deliveryTime,
     paymentMethod:
       preferredOption.payIn === "BANK_TRANSFER"
         ? "Bank Transfer"

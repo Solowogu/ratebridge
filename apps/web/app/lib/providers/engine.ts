@@ -87,16 +87,16 @@ export async function getProviderQuotes(
     providerAdapters.map(async (adapter) => {
       const quote = adapter.requiresReferenceRate
         ? await adapter.getQuote(
-            fromCurrency,
-            toCurrency,
-            amount,
-            await sharedReferenceRate
-          )
+          fromCurrency,
+          toCurrency,
+          amount,
+          await sharedReferenceRate
+        )
         : await adapter.getQuote(
-            fromCurrency,
-            toCurrency,
-            amount
-          );
+          fromCurrency,
+          toCurrency,
+          amount
+        );
 
       return validateProviderQuote(quote, adapter.name);
     })
@@ -112,11 +112,15 @@ export async function getProviderQuotes(
       const providerName = providerAdapters[index].name;
       unavailableProviders.push(providerName);
 
-      console.error(
-        "Provider adapter failed:",
-        providerName,
-        result.reason
-      );
+      console.error("Provider adapter failed:", {
+        provider: providerName,
+        sourceCurrency: fromCurrency,
+        targetCurrency: toCurrency,
+        reason:
+          result.reason instanceof Error
+            ? result.reason.name
+            : "UnknownError",
+      });
     }
   });
 
