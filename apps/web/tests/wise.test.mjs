@@ -823,3 +823,146 @@ test("Wise handles timeout cancellation during response reading", async () => {
         AbortSignal.timeout = originalTimeout;
     }
 });
+
+test("Wise preserves a fresh provider rate timestamp", async () => {
+    const rateTimestamp = new Date(
+        Date.now() - 30000
+    ).toISOString();
+
+    mockWiseResponse(
+        createValidQuote({ rateTimestamp })
+    );
+
+    const quote = await getWiseQuote("CAD", "NGN", 1000);
+
+    assert.equal(quote.providerRateUpdatedAt, rateTimestamp);
+    assert.equal(quote.updatedAt, rateTimestamp);
+    assert.equal(quote.freshnessStatus, "fresh");
+    assert.equal(quote.isLive, true);
+    assert.equal(fetchCalls, 1);
+});
+
+test("Wise classifies an older provider rate as stale", async () => {
+    const rateTimestamp = new Date(
+        Date.now() - 10 * 60 * 1000
+    ).toISOString();
+
+    mockWiseResponse(
+        createValidQuote({ rateTimestamp })
+    );
+
+    const quote = await getWiseQuote("CAD", "NGN", 1000);
+
+    assert.equal(quote.providerRateUpdatedAt, rateTimestamp);
+    assert.equal(quote.updatedAt, rateTimestamp);
+    assert.equal(quote.freshnessStatus, "stale");
+    assert.equal(quote.isLive, true);
+    assert.equal(fetchCalls, 1);
+});
+
+test("Wise records retrieval time separately from rate time", async () => {
+    const rateTimestamp = new Date(
+        Date.now() - 60000
+    ).toISOString();
+
+    mockWiseResponse(
+        createValidQuote({ rateTimestamp })
+    );
+
+    const beforeRetrieval = Date.now();
+
+    const quote = await getWiseQuote("CAD", "NGN", 1000);
+
+    const afterRetrieval = Date.now();
+    const retrievedAt = Date.parse(quote.retrievedAt);
+
+    assert.ok(Number.isFinite(retrievedAt));
+    assert.ok(retrievedAt >= beforeRetrieval);
+    assert.ok(retrievedAt <= afterRetrieval);
+
+    assert.notEqual(
+        quote.retrievedAt,
+        quote.providerRateUpdatedAt
+    );
+});
+
+test("Wise classifies a missing rate timestamp as unknown", async () => {
+    mockWiseResponse(
+        createValidQuote({ rateTimestamp: undefined })
+    );
+
+    const quote = await getWiseQuote("CAD", "NGN", 1000);
+
+    assert.equal(quote.providerRateUpdatedAt, null);
+    assert.equal(quote.freshnessStatus, "unknown");
+    assert.equal(quote.updatedAt, quote.retrievedAt);
+});
+
+test("Wise classifies a null rate timestamp as unknown", async () => {
+    mockWiseResponse(
+        createValidQuote({ rateTimestamp: null })
+    );
+
+    const quote = await getWiseQuote("CAD", "NGN", 1000);
+
+    assert.equal(quote.providerRateUpdatedAt, null);
+    assert.equal(quote.freshnessStatus, "unknown");
+    assert.equal(quote.updatedAt, quote.retrievedAt);
+});
+
+test("Wise classifies invalid rate timestamps as unknown", async () => {
+    const invalidTimestamps = [
+        "",
+        "   ",
+        "invalid-date",
+        123,
+        true,
+        {},
+        [],
+    ];
+
+    for (const rateTimestamp of invalidTimestamps) {
+        mockWiseResponse(
+            createValidQuote({ rateTimestamp })
+        );
+
+        const quote = await getWiseQuote("CAD", "NGN", 1000);
+
+        assert.equal(quote.providerRateUpdatedAt, null);
+        assert.equal(quote.freshnessStatus, "unknown");
+        assert.equal(quote.updatedAt, quote.retrievedAt);
+    }
+});
+
+test("Wise classifies a future rate timestamp as unknown", async () => {
+    const rateTimestamp = new Date(
+        Date.now() + 60 * 60 * 1000
+    ).toISOString();
+
+    mockWiseResponse(
+        createValidQuote({ rateTimestamp })
+    );
+
+    const quote = await getWiseQuote("CAD", "NGN", 1000);
+
+    assert.equal(quote.providerRateUpdatedAt, null);
+    assert.equal(quote.freshnessStatus, "unknown");
+    assert.equal(quote.updatedAt, quote.retrievedAt);
+});
+
+test("Wise preserves pricing when rate freshness is unknown", async () => {
+    mockWiseResponse(
+        createValidQuote({ rateTimestamp: undefined })
+    );
+
+    const quote = await getWiseQuote("CAD", "NGN", 1000);
+
+    assert.equal(quote.rate, 1010);
+    assert.equal(quote.fee, 5);
+    assert.equal(quote.recipientReceives, 1004950);
+    assert.equal(quote.deliveryTime, "Within minutes");
+    assert.equal(quote.paymentMethod, "Bank Transfer");
+    assert.equal(quote.isLive, true);
+    assert.equal(quote.quoteType, "live");
+    assert.equal(quote.freshnessStatus, "unknown");
+});

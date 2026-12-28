@@ -1,15 +1,15 @@
 "use client";
 
 import type { Provider } from "../data/providers";
+import type { ProviderQuote } from "../lib/providers/types";
+import QuoteTimestamp from "./QuoteTimestamp";
+import { isQuoteEligibleForRecommendation } from "../lib/providers/recommendations";
 import { trackProviderVisit } from "../lib/analytics";
 
-type ProviderWithQuoteDetails = Provider & {
-  quoteType: "live" | "estimated";
-  source: string;
-  updatedAt: string;
-};
+type ProviderWithQuoteDetails = Provider & ProviderQuote;
 
 type ProviderDetailsModalProps = {
+  now: number | null;
   provider: ProviderWithQuoteDetails | null;
   fromCurrency: string;
   toCurrency: string;
@@ -17,6 +17,7 @@ type ProviderDetailsModalProps = {
 };
 
 export default function ProviderDetailsModal({
+  now,
   provider,
   fromCurrency,
   toCurrency,
@@ -26,9 +27,10 @@ export default function ProviderDetailsModal({
 
   const isLive = provider.quoteType === "live";
 
-  const updatedTime = new Date(
-    provider.updatedAt
-  ).toLocaleString();
+  const isEligible =
+    now !== null &&
+    isQuoteEligibleForRecommendation(provider, now);
+
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
@@ -86,9 +88,6 @@ export default function ProviderDetailsModal({
                 : "PagoSync estimated quote"}
             </p>
 
-            <span className="text-xs text-gray-500">
-              Updated {updatedTime}
-            </span>
           </div>
 
           <p className="mt-2 text-sm leading-6 text-gray-700">
@@ -100,34 +99,70 @@ export default function ProviderDetailsModal({
           <p className="mt-2 text-xs font-medium text-gray-600">
             Source: {provider.source}
           </p>
+
+          <div className="mt-3 border-t border-gray-200 pt-3">
+            <QuoteTimestamp quote={provider} now={now} />
+
+            {now !== null && (
+              <div
+                role="status"
+                className={`mt-3 rounded-lg border p-3 text-xs leading-5 ${
+                  isEligible
+                    ? "border-gray-200 bg-white text-gray-700"
+                    : "border-amber-200 bg-amber-50 text-amber-800"
+                }`}
+              >
+                <p className="font-semibold">
+                  {isEligible
+                    ? "Eligible for recommendation"
+                    : "Excluded from recommendations"}
+                </p>
+
+                <p className="mt-1">
+                  {isEligible
+                    ? "This quote meets PagoSync's recommendation eligibility requirements. Eligibility does not mean this provider is the highest-ranked option or guarantee the final offer."
+                    : "This quote does not currently meet PagoSync's recommendation requirements. Its rate may be stale, unknown, or otherwise ineligible. Run a new comparison to check for updated rates."}
+                </p>
+              </div>
+            )}
+          </div>
         </div>
 
-        <div className="mt-6 rounded-xl bg-green-50 p-4">
-          <p className="text-sm font-medium text-green-700">
-            Recommended for
+        <div className="mt-6 rounded-xl bg-gray-50 p-4">
+          <p className="text-sm font-medium text-gray-700">
+            General provider profile
           </p>
 
           <p className="mt-1 font-semibold text-gray-900">
             {provider.recommendedFor}
+          </p>
+
+          <p className="mt-2 text-xs leading-5 text-gray-600">
+            This is a general provider description,
+            not a recommendation based on the current
+            comparison. Provider features and suitability
+            may vary by transfer route and payment method.
           </p>
         </div>
 
         <div className="mt-6 grid gap-4 sm:grid-cols-2">
           <div className="rounded-xl border border-gray-200 p-4">
             <p className="text-sm text-gray-500">
-              Transfer fee
+              {isLive ? "Transfer fee" : "Estimated transfer fee"}
             </p>
 
             <p className="mt-1 font-semibold text-gray-900">
               {provider.fee === 0
-                ? "No fee"
-                : `${provider.fee.toFixed(2)} CAD`}
+                ? isLive
+                  ? "No fee"
+                  : "Estimated zero fee"
+                : `${provider.fee.toFixed(2)} ${fromCurrency}`}
             </p>
           </div>
 
           <div className="rounded-xl border border-gray-200 p-4">
             <p className="text-sm text-gray-500">
-              Delivery
+              {isLive ? "Delivery" : "Estimated delivery"}
             </p>
 
             <p className="mt-1 font-semibold text-gray-900">

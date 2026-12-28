@@ -12,6 +12,7 @@ type RateComponent = {
   to: string;
   date: string;
   source: string;
+  historicalFallback?: boolean;
 };
 
 type RateResponse = {
@@ -21,6 +22,7 @@ type RateResponse = {
   date?: string;
   source?: string;
   components?: RateComponent[];
+  historicalFallback?: boolean;
   error?: string;
 };
 
@@ -71,6 +73,7 @@ export default function ExchangeForm() {
   const [rateDate, setRateDate] = useState("");
   const [rateSource, setRateSource] = useState("");
   const [rateComponents, setRateComponents] = useState<RateComponent[]>([]);
+  const [historicalFallback, setHistoricalFallback] = useState(false);
   const [saveMessage, setSaveMessage] = useState("");
 
   function swapCurrencies() {
@@ -83,6 +86,10 @@ export default function ExchangeForm() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setHistoricalFallback(false);
+    setRateDate("");
+    setRateSource("");
+    setRateComponents([]);
 
     const numericAmount = Number(amount);
 
@@ -112,7 +119,6 @@ export default function ExchangeForm() {
         throw new Error(data.error || "Unable to retrieve the exchange rate.");
       }
 
-      setLiveRate(data.rate);
       try {
         const providerResponse = await fetch(
           "/api/provider-quotes",
@@ -160,6 +166,8 @@ export default function ExchangeForm() {
       setRateDate(data.date ?? "");
       setRateSource(data.source ?? "");
       setRateComponents(data.components ?? []);
+      setHistoricalFallback(data.historicalFallback === true);
+      setLiveRate(data.rate);
       if (typeof window !== "undefined") {
         const analyticsWindow = window as typeof window & {
           gtag?: (...args: unknown[]) => void;
@@ -374,7 +382,23 @@ export default function ExchangeForm() {
                   <p className="text-sm text-gray-500">
                     Reference rate date ({rateSource || "Frankfurter"}): {rateDate}
                   </p>
-                  {rateComponents.length > 0 && (
+                  {historicalFallback && (
+                  <div
+                    role="status"
+                    className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800"
+                  >
+                    <p className="font-semibold">
+                      Historical reference rate in use
+                    </p>
+                    <p className="mt-1">
+                      A latest reference rate was future-dated.
+                      PagoSync is using the most recent valid rate
+                      available within its historical lookback window.
+                      Provider quotes may use different rates.
+                    </p>
+                  </div>
+                )}
+                {rateComponents.length > 0 && (
                     <div className="mt-2 space-y-1">
                       <p className="text-sm font-medium text-gray-700">
                         Reference-rate components:
@@ -407,6 +431,11 @@ export default function ExchangeForm() {
                             <span className={`ml-2 font-medium ${freshnessClass}`}>
                               ({freshness})
                             </span>
+                            {component.historicalFallback === true && (
+                              <span className="ml-2 font-medium text-amber-700">
+                                (Historical fallback)
+                              </span>
+                            )}
                           </p>
                         );
                       })}

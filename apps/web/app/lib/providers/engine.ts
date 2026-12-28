@@ -11,7 +11,10 @@ import { getWesternUnionQuote } from "./westernunion";
 
 import type { ProviderQuote } from "./types";
 import { validateProviderQuote } from "./validation";
-import { getReferenceRate } from "../exchange-rates";
+import {
+  getReferenceRateDetails,
+  type ReferenceRate,
+} from "../exchange-rates";
 
 type ProviderAdapter = {
   name: string;
@@ -20,13 +23,16 @@ type ProviderAdapter = {
     fromCurrency: string,
     toCurrency: string,
     amount: number,
-    sharedReferenceRate?: number
+    sharedReferenceRate?: ReferenceRate
   ) => Promise<ProviderQuote>;
 };
+
 const providerAdapters: ProviderAdapter[] = [
   { name: "Wise", getQuote: getWiseQuote },
+
   // OFX temporarily disabled pending production API approval.
   // { name: "OFX", getQuote: getOFXQuote },
+
   {
     name: "Xe Money Transfer",
     getQuote: getXEQuote,
@@ -77,26 +83,27 @@ export async function getProviderQuotes(
   quotes: ProviderQuote[];
   unavailableProviders: string[];
 }> {
-
-  const sharedReferenceRate = getReferenceRate(
+  // Retrieve one shared reference rate, including its metadata.
+  const sharedReferenceRate = getReferenceRateDetails(
     fromCurrency,
     toCurrency
   );
 
+  // Run provider requests concurrently and isolate failures.
   const results = await Promise.allSettled(
     providerAdapters.map(async (adapter) => {
       const quote = adapter.requiresReferenceRate
         ? await adapter.getQuote(
-          fromCurrency,
-          toCurrency,
-          amount,
-          await sharedReferenceRate
-        )
+            fromCurrency,
+            toCurrency,
+            amount,
+            await sharedReferenceRate
+          )
         : await adapter.getQuote(
-          fromCurrency,
-          toCurrency,
-          amount
-        );
+            fromCurrency,
+            toCurrency,
+            amount
+          );
 
       return validateProviderQuote(quote, adapter.name);
     })

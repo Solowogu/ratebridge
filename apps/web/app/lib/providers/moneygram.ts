@@ -1,11 +1,18 @@
 import type { ProviderQuote } from "./types";
-import { getReferenceRate } from "../exchange-rates";
+import {
+  getReferenceRateDetails,
+  type ReferenceRate,
+} from "../exchange-rates";
+import {
+  getFreshnessStatus,
+  REFERENCE_RATE_MAX_AGE_MS,
+} from "./freshness";
 
 export async function getMoneyGramQuote(
   fromCurrency: string,
   toCurrency: string,
   amount: number,
-  sharedReferenceRate?: number
+  sharedReferenceRate?: number | ReferenceRate
 ): Promise<ProviderQuote> {
   if (
     !fromCurrency ||
@@ -16,12 +23,19 @@ export async function getMoneyGramQuote(
     throw new Error("Invalid MoneyGram quote request.");
   }
 
+  const reference =
+    typeof sharedReferenceRate === "number"
+      ? null
+      : sharedReferenceRate ??
+        (await getReferenceRateDetails(
+          fromCurrency.toUpperCase(),
+          toCurrency.toUpperCase()
+        ));
+
   const referenceRate =
-    sharedReferenceRate ??
-    (await getReferenceRate(
-      fromCurrency.toUpperCase(),
-      toCurrency.toUpperCase()
-    ));
+    typeof sharedReferenceRate === "number"
+      ? sharedReferenceRate
+      : reference?.rate ?? NaN;
 
   if (!Number.isFinite(referenceRate) || referenceRate <= 0) {
     throw new Error("Invalid MoneyGram reference exchange rate.");
@@ -32,16 +46,33 @@ export async function getMoneyGramQuote(
   const estimatedRate = referenceRate * 0.982;
   const fee = 4.99;
 
+  const calculatedAt = new Date().toISOString();
+
+  const referenceRateUpdatedAt =
+    reference?.updatedAt ?? null;
+
+  const freshnessStatus = getFreshnessStatus(
+    referenceRateUpdatedAt,
+    REFERENCE_RATE_MAX_AGE_MS,
+    Date.parse(calculatedAt)
+  );
+
   return {
-  provider: "MoneyGram",
-  rate: estimatedRate,
-  fee,
-  recipientReceives:
-    Math.max(amount - fee, 0) * estimatedRate,
-  deliveryTime: "Minutes to 2 days",
-  isLive: false,
-  quoteType: "estimated",
-  updatedAt: new Date().toISOString(),
-  source: "PagoSync estimate",
-};
+    provider: "MoneyGram",
+    rate: estimatedRate,
+    fee,
+    recipientReceives:
+      Math.max(amount - fee, 0) * estimatedRate,
+    deliveryTime: "Minutes to 2 days",
+    isLive: false,
+    quoteType: "estimated",
+    updatedAt: calculatedAt,
+    source: "PagoSync estimate",
+
+    calculatedAt,
+    referenceRateUpdatedAt,
+    referenceRateRetrievedAt: reference?.retrievedAt,
+    referenceRateSource: reference?.source,
+    freshnessStatus,
+  };
 }

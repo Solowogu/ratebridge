@@ -1,11 +1,18 @@
 import type { ProviderQuote } from "./types";
-import { getReferenceRate } from "../exchange-rates";
+import {
+  getReferenceRateDetails,
+  type ReferenceRate,
+} from "../exchange-rates";
+import {
+  getFreshnessStatus,
+  REFERENCE_RATE_MAX_AGE_MS,
+} from "./freshness";
 
 export async function getCadRemitQuote(
   fromCurrency: string,
   toCurrency: string,
   amount: number,
-  sharedReferenceRate?: number
+  sharedReferenceRate?: number | ReferenceRate
 ): Promise<ProviderQuote> {
   if (
     !fromCurrency ||
@@ -16,12 +23,19 @@ export async function getCadRemitQuote(
     throw new Error("Invalid CadRemit quote request.");
   }
 
+  const reference =
+    typeof sharedReferenceRate === "number"
+      ? null
+      : sharedReferenceRate ??
+      (await getReferenceRateDetails(
+        fromCurrency.toUpperCase(),
+        toCurrency.toUpperCase()
+      ));
+
   const referenceRate =
-    sharedReferenceRate ??
-    (await getReferenceRate(
-      fromCurrency.toUpperCase(),
-      toCurrency.toUpperCase()
-    ));
+    typeof sharedReferenceRate === "number"
+      ? sharedReferenceRate
+      : reference?.rate ?? NaN;
 
   if (!Number.isFinite(referenceRate) || referenceRate <= 0) {
     throw new Error("Invalid CadRemit reference exchange rate.");
@@ -32,6 +46,17 @@ export async function getCadRemitQuote(
   const estimatedRate = referenceRate * 0.994;
   const fee = 0;
 
+  const calculatedAt = new Date().toISOString();
+
+  const referenceRateUpdatedAt =
+    reference?.updatedAt ?? null;
+
+  const freshnessStatus = getFreshnessStatus(
+    referenceRateUpdatedAt,
+    REFERENCE_RATE_MAX_AGE_MS,
+    Date.parse(calculatedAt)
+  );
+
   return {
     provider: "CadRemit",
     rate: estimatedRate,
@@ -41,7 +66,13 @@ export async function getCadRemitQuote(
     deliveryTime: "Instant to 2 days",
     isLive: false,
     quoteType: "estimated",
-    updatedAt: new Date().toISOString(),
+    updatedAt: calculatedAt,
     source: "PagoSync estimate",
+
+    calculatedAt,
+    referenceRateUpdatedAt,
+    referenceRateRetrievedAt: reference?.retrievedAt,
+    referenceRateSource: reference?.source,
+    freshnessStatus,
   };
 }

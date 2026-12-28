@@ -1,5 +1,11 @@
 import type { ProviderQuote } from "./types";
 
+import {
+  getTimestampAge,
+  getFreshnessStatus,
+  LIVE_QUOTE_MAX_AGE_MS,
+} from "./freshness";
+
 type WisePaymentOption = {
   disabled?: boolean;
   payIn?: string;
@@ -275,6 +281,25 @@ export async function getWiseQuote(
     }
   }
 
+  const retrievedAt = new Date().toISOString();
+
+  const retrievalTime = Date.parse(retrievedAt);
+
+  const providerRateUpdatedAt =
+    typeof quote.rateTimestamp === "string" &&
+      getTimestampAge(
+        quote.rateTimestamp,
+        retrievalTime
+      ) !== null
+      ? quote.rateTimestamp
+      : null;
+
+  const freshnessStatus = getFreshnessStatus(
+    providerRateUpdatedAt,
+    LIVE_QUOTE_MAX_AGE_MS,
+    retrievalTime
+  );
+
   return {
     provider: "Wise",
     rate: quote.rate,
@@ -290,8 +315,10 @@ export async function getWiseQuote(
     isLive: true,
     quoteType: "live",
     updatedAt:
-      quote.rateTimestamp ??
-      new Date().toISOString(),
+      providerRateUpdatedAt ?? retrievedAt,
     source: "Wise display quote",
+    providerRateUpdatedAt,
+    retrievedAt,
+    freshnessStatus,
   };
 }

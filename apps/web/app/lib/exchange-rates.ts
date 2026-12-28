@@ -3,13 +3,66 @@ type ExchangeRateResponse = {
   base_code?: string;
   target_code?: string;
   conversion_rate?: number;
+  time_last_update_unix?: number;
+  time_last_update_utc?: string;
+  time_next_update_unix?: number;
+  time_next_update_utc?: string;
   "error-type"?: string;
 };
 
+export type ReferenceRate = {
+  rate: number;
+  source: string;
+  updatedAt: string | null;
+  retrievedAt: string;
+  nextUpdateAt: string | null;
+};
+
+function normalizeReferenceTimestamp(
+  unixTimestamp: unknown,
+  utcTimestamp: unknown
+): string | null {
+  if (
+    typeof unixTimestamp === "number" &&
+    Number.isSafeInteger(unixTimestamp) &&
+    unixTimestamp > 0
+  ) {
+    const date = new Date(unixTimestamp * 1000);
+
+    if (Number.isFinite(date.getTime())) {
+      return date.toISOString();
+    }
+  }
+
+  if (
+    typeof utcTimestamp === "string" &&
+    utcTimestamp.trim() !== ""
+  ) {
+    const parsedTimestamp = Date.parse(utcTimestamp);
+
+    if (Number.isFinite(parsedTimestamp)) {
+      return new Date(parsedTimestamp).toISOString();
+    }
+  }
+
+  return null;
+}
 export async function getReferenceRate(
   fromCurrency: string,
   toCurrency: string
 ): Promise<number> {
+  const reference = await getReferenceRateDetails(
+    fromCurrency,
+    toCurrency
+  );
+
+  return reference.rate;
+}
+
+export async function getReferenceRateDetails(
+  fromCurrency: string,
+  toCurrency: string
+): Promise<ReferenceRate> {
   const from = fromCurrency.trim().toUpperCase();
   const to = toCurrency.trim().toUpperCase();
 
@@ -18,7 +71,13 @@ export async function getReferenceRate(
   }
 
   if (from === to) {
-    return 1;
+    return {
+      rate: 1,
+      source: "PagoSync same-currency conversion",
+      updatedAt: null,
+      retrievedAt: new Date().toISOString(),
+      nextUpdateAt: null,
+    };
   }
 
   const apiKey = process.env.EXCHANGE_RATE_API_KEY;
@@ -59,5 +118,31 @@ export async function getReferenceRate(
     throw new Error("Invalid reference exchange rate.");
   }
 
-  return data.conversion_rate;
+  const retrievedAt = new Date().toISOString();
+
+  const retrievalTime = Date.parse(retrievedAt);
+
+  const sourceUpdatedAt = normalizeReferenceTimestamp(
+    data.time_last_update_unix,
+    data.time_last_update_utc
+  );
+
+  const updatedAt =
+    sourceUpdatedAt !== null &&
+      Date.parse(sourceUpdatedAt) <= retrievalTime
+      ? sourceUpdatedAt
+      : null;
+
+  const nextUpdateAt = normalizeReferenceTimestamp(
+    data.time_next_update_unix,
+    data.time_next_update_utc
+  );
+
+  return {
+    rate: data.conversion_rate,
+    source: "ExchangeRate-API",
+    updatedAt,
+    retrievedAt,
+    nextUpdateAt,
+  };
 }
