@@ -414,30 +414,30 @@ export async function GET(
       if (from === "USD") {
         result = usdToNgn;
       } else {
-        const fromToUsd = await fetchRate(
-          from,
-          "USD"
+        const usdToSource = await fetchRate(
+          "USD",
+          from
         );
 
         components.push({
-          from,
-          to: "USD",
-          date: fromToUsd.date,
+          from: "USD",
+          to: from,
+          date: usdToSource.date,
           source: "Frankfurter",
           historicalFallback:
-            fromToUsd.historicalFallback,
+            usdToSource.historicalFallback,
         });
 
         result = {
           rate:
-            fromToUsd.rate * usdToNgn.rate,
+            usdToNgn.rate / usdToSource.rate,
           date:
-            fromToUsd.date < usdToNgn.date
-              ? fromToUsd.date
+            usdToSource.date < usdToNgn.date
+              ? usdToSource.date
               : usdToNgn.date,
           historicalFallback:
             Boolean(
-              fromToUsd.historicalFallback ||
+              usdToSource.historicalFallback ||
               usdToNgn.historicalFallback
             ),
         };

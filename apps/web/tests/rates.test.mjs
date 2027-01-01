@@ -418,15 +418,15 @@ test("Propagates historical fallback through CAD to NGN conversion", async (t) =
             });
         }
 
-        if (parsed.pathname === "/v2/rate/CAD/USD") {
+        if (parsed.pathname === "/v2/rate/USD/CAD") {
             return mockResponse(
-                rateRecord({ date: tomorrow })
+                rateRecord({ base: "USD", quote: "CAD", rate: 1.44, date: tomorrow })
             );
         }
 
         if (parsed.pathname === "/v2/rates") {
             return mockResponse([
-                rateRecord({ rate: 0.69665, date: today }),
+                rateRecord({ base: "USD", quote: "CAD", rate: 1.435, date: today }),
             ]);
         }
 
@@ -437,7 +437,7 @@ test("Propagates historical fallback through CAD to NGN conversion", async (t) =
 
     assert.equal(status, 200);
     assert.ok(
-        Math.abs(data.rate - 973.192184) < 0.000001
+        Math.abs(data.rate - 1396.96 / 1.435) < 0.000001
     );
     assert.equal(data.date, historicalDate);
     assert.equal(data.historicalFallback, true);
@@ -455,7 +455,7 @@ test("Propagates historical fallback through CAD to NGN conversion", async (t) =
 
     const frankfurter = data.components.find(
         (component) =>
-            component.from === "CAD" && component.to === "USD"
+            component.from === "USD" && component.to === "CAD"
     );
 
     assert.equal(cbn.date, historicalDate);
@@ -648,10 +648,10 @@ test("27 - CAD to NGN signs the combined reference rate", async (t) => {
 
             if (
                 parsed.pathname ===
-                "/v2/rate/CAD/USD"
+                "/v2/rate/USD/CAD"
             ) {
                 return mockResponse(
-                    rateRecord()
+                    rateRecord({ base: "USD", quote: "CAD", rate: 1.44 })
                 );
             }
 
@@ -668,7 +668,7 @@ test("27 - CAD to NGN signs the combined reference rate", async (t) => {
 
     assert.ok(
         Math.abs(
-            data.rate - 0.6959 * 1396.96
+            data.rate - 1396.96 / 1.44
         ) < 0.000001
     );
 
@@ -934,3 +934,219 @@ test("37 - API-issued snapshot expires after five minutes", async (t) => {
         null
     );
 });
+
+
+// ==========================================
+// UNIFIED USD-BASED NGN RECIPROCAL TESTS
+// ==========================================
+
+const ngnReciprocalFixtures = [
+    { currency: "CAD", usdRate: 1.44 },
+    { currency: "USD", usdRate: 1 },
+    { currency: "GBP", usdRate: 0.785 },
+    { currency: "EUR", usdRate: 0.943 },
+];
+
+for (const { currency, usdRate } of ngnReciprocalFixtures) {
+    for (const fallback of [false, true]) {
+        test(
+            `Unified NGN rates: ${currency} reciprocal consistency (${fallback ? "historical fallback" : "normal"})`,
+            async (t) => {
+                configureSnapshotSecret(t);
+
+                const cbnRate = 1381.01;
+                const calls = [];
+
+                t.mock.method(globalThis, "fetch", async (url) => {
+                    const parsed = new URL(url);
+                    calls.push(parsed);
+
+                    const cbnRecord = {
+                        base: "USD",
+                        quote: "NGN",
+                        rate: cbnRate,
+                        date: yesterday,
+                    };
+
+                    const foreignRecord = {
+                        base: "USD",
+                        quote: currency,
+                        rate: usdRate,
+                        date: today,
+                    };
+
+                    if (parsed.pathname === "/v2/rate/USD/NGN") {
+                        assert.equal(
+                            parsed.searchParams.get("providers"),
+                            "CBN"
+                        );
+
+                        return mockResponse({
+                            ...cbnRecord,
+                            date: fallback ? tomorrow : yesterday,
+                        });
+                    }
+
+                    if (
+                        currency !== "USD" &&
+                        parsed.pathname === `/v2/rate/USD/${currency}`
+                    ) {
+                        assert.equal(
+                            parsed.searchParams.has("providers"),
+                            false
+                        );
+
+                        return mockResponse({
+                            ...foreignRecord,
+                            date: fallback ? tomorrow : today,
+                        });
+                    }
+
+                    if (parsed.pathname === "/v2/rates") {
+                        assert.equal(
+                            parsed.searchParams.get("base"),
+                            "USD"
+                        );
+
+                        assert.equal(
+                            parsed.searchParams.get("to"),
+                            today
+                        );
+
+                        const quote =
+                            parsed.searchParams.get("quotes");
+
+                        if (quote === "NGN") {
+                            assert.equal(
+                                parsed.searchParams.get("providers"),
+                                "CBN"
+                            );
+
+                            return mockResponse([cbnRecord]);
+                        }
+
+                        if (
+                            currency !== "USD" &&
+                            quote === currency
+                        ) {
+                            assert.equal(
+                                parsed.searchParams.has("providers"),
+                                false
+                            );
+
+                            return mockResponse([foreignRecord]);
+                        }
+                    }
+
+                    throw new Error(`Unexpected request: ${url}`);
+                });
+
+                const inbound = await requestSignedRate(
+                    currency,
+                    "NGN"
+                );
+
+                const outbound = await requestSignedRate(
+                    "NGN",
+                    currency
+                );
+
+                assert.equal(inbound.status, 200);
+                assert.equal(outbound.status, 200);
+
+                assert.ok(
+                    Math.abs(
+                        inbound.data.rate - cbnRate / usdRate
+                    ) < 1e-9
+                );
+
+                assert.ok(
+                    Math.abs(
+                        outbound.data.rate - usdRate / cbnRate
+                    ) < 1e-12
+                );
+
+                assert.ok(
+                    Math.abs(
+                        inbound.data.rate * outbound.data.rate - 1
+                    ) < 1e-12
+                );
+
+                const expectedSource =
+                    currency === "USD"
+                        ? "Central Bank of Nigeria"
+                        : "Frankfurter and Central Bank of Nigeria";
+
+                for (const result of [inbound, outbound]) {
+                    assert.equal(result.data.date, yesterday);
+                    assert.equal(result.data.source, expectedSource);
+
+                    assert.equal(
+                        result.data.historicalFallback,
+                        fallback
+                    );
+
+                    assert.equal(
+                        result.headers.get("cache-control"),
+                        "no-store"
+                    );
+
+                    assert.equal(
+                        result.data.components.length,
+                        currency === "USD" ? 1 : 2
+                    );
+
+                    const cbn = result.data.components.find(
+                        (component) =>
+                            component.from === "USD" &&
+                            component.to === "NGN"
+                    );
+
+                    assert.ok(cbn);
+                    assert.equal(cbn.date, yesterday);
+                    assert.equal(cbn.source, "Central Bank of Nigeria");
+                    assert.equal(cbn.historicalFallback, fallback);
+
+                    if (currency !== "USD") {
+                        const foreign = result.data.components.find(
+                            (component) =>
+                                component.from === "USD" &&
+                                component.to === currency
+                        );
+
+                        assert.ok(foreign);
+                        assert.equal(foreign.date, today);
+                        assert.equal(foreign.source, "Frankfurter");
+                        assert.equal(
+                            foreign.historicalFallback,
+                            fallback
+                        );
+                    }
+                }
+
+                assert.deepEqual(
+                    inbound.data.components,
+                    outbound.data.components
+                );
+
+                assertSignedSnapshot(
+                    inbound.data,
+                    currency,
+                    "NGN"
+                );
+
+                assertSignedSnapshot(
+                    outbound.data,
+                    "NGN",
+                    currency
+                );
+
+                const expectedCalls =
+                    (currency === "USD" ? 2 : 4) *
+                    (fallback ? 2 : 1);
+
+                assert.equal(calls.length, expectedCalls);
+            }
+        );
+    }
+}
