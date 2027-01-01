@@ -23,7 +23,7 @@ test("accepts a valid live provider quote", () => {
   const quote = createValidQuote();
 
   assert.deepEqual(
-    validateProviderQuote(quote, "Wise"),
+    validateProviderQuote(quote, "Wise", "live"),
     quote
   );
 });
@@ -37,21 +37,21 @@ test("accepts a valid estimated provider quote", () => {
   });
 
   assert.deepEqual(
-    validateProviderQuote(quote, "Remitly"),
+    validateProviderQuote(quote, "Remitly", "estimated"),
     quote
   );
 });
 
 test("rejects a missing provider quote", () => {
   assert.throws(
-    () => validateProviderQuote(null, "Wise"),
+    () => validateProviderQuote(null, "Wise", "live"),
     /Invalid provider quote/
   );
 });
 
 test("rejects an incorrect provider identity", () => {
   assert.throws(
-    () => validateProviderQuote(createValidQuote(), "XE"),
+    () => validateProviderQuote(createValidQuote(), "XE", "live"),
     /Provider identity mismatch/
   );
 });
@@ -62,7 +62,8 @@ for (const rate of [0, -1, "1000", NaN, Infinity]) {
       () =>
         validateProviderQuote(
           createValidQuote({ rate }),
-          "Wise"
+          "Wise",
+          "live"
         ),
       /Invalid provider exchange rate/
     );
@@ -73,7 +74,7 @@ test("accepts a zero transfer fee", () => {
   const quote = createValidQuote({ fee: 0 });
 
   assert.deepEqual(
-    validateProviderQuote(quote, "Wise"),
+    validateProviderQuote(quote, "Wise", "live"),
     quote
   );
 });
@@ -84,7 +85,8 @@ for (const fee of [-1, "5", NaN, Infinity]) {
       () =>
         validateProviderQuote(
           createValidQuote({ fee }),
-          "Wise"
+          "Wise",
+          "live"
         ),
       /Invalid provider transfer fee/
     );
@@ -97,7 +99,8 @@ for (const recipientReceives of [0, -1, "995000", NaN, Infinity]) {
       () =>
         validateProviderQuote(
           createValidQuote({ recipientReceives }),
-          "Wise"
+          "Wise",
+          "live"
         ),
       /Invalid recipient amount/
     );
@@ -109,7 +112,8 @@ test("rejects an invalid quote classification", () => {
     () =>
       validateProviderQuote(
         createValidQuote({ quoteType: "unknown" }),
-        "Wise"
+        "Wise",
+        "live"
       ),
     /Invalid provider quote classification/
   );
@@ -120,7 +124,8 @@ test("rejects inconsistent live quote status", () => {
     () =>
       validateProviderQuote(
         createValidQuote({ isLive: false }),
-        "Wise"
+        "Wise",
+        "live"
       ),
     /Inconsistent provider quote classification/
   );
@@ -131,7 +136,8 @@ test("rejects a missing timestamp", () => {
     () =>
       validateProviderQuote(
         createValidQuote({ updatedAt: "" }),
-        "Wise"
+        "Wise",
+        "live"
       ),
     /Missing provider quote timestamp/
   );
@@ -142,7 +148,8 @@ test("rejects an invalid timestamp", () => {
     () =>
       validateProviderQuote(
         createValidQuote({ updatedAt: "invalid-date" }),
-        "Wise"
+        "Wise",
+        "live"
       ),
     /Invalid provider quote timestamp/
   );
@@ -157,7 +164,8 @@ test("rejects a future timestamp", () => {
     () =>
       validateProviderQuote(
         createValidQuote({ updatedAt: futureDate }),
-        "Wise"
+        "Wise",
+        "live"
       ),
     /Provider quote timestamp is in the future/
   );
@@ -168,7 +176,8 @@ test("rejects missing delivery information", () => {
     () =>
       validateProviderQuote(
         createValidQuote({ deliveryTime: "" }),
-        "Wise"
+        "Wise",
+        "live"
       ),
     /Invalid provider delivery information/
   );
@@ -179,8 +188,68 @@ test("rejects a missing quote source", () => {
     () =>
       validateProviderQuote(
         createValidQuote({ source: "" }),
-        "Wise"
+        "Wise",
+        "live"
       ),
     /Invalid provider quote source/
   );
 });
+
+test("rejects an unauthorized live quote from an estimated adapter", () => {
+  const quote = createValidQuote({
+    provider: "CadRemit",
+    quoteType: "live",
+    isLive: true,
+  });
+
+  assert.throws(
+    () => validateProviderQuote(
+      quote,
+      "CadRemit",
+      "estimated"
+    ),
+    /Unauthorized provider quote classification/
+  );
+});
+
+test("rejects an unauthorized estimated quote from a live adapter", () => {
+  const quote = createValidQuote({
+    provider: "Wise",
+    quoteType: "estimated",
+    isLive: false,
+    source: "PagoSync estimate",
+  });
+
+  assert.throws(
+    () => validateProviderQuote(
+      quote,
+      "Wise",
+      "live"
+    ),
+    /Unauthorized provider quote classification/
+  );
+});
+
+for (const expectedQuoteType of [
+  undefined,
+  null,
+  "",
+  "unknown",
+  "LIVE",
+  true,
+]) {
+  test(
+    "rejects invalid expected classification: " +
+      String(expectedQuoteType),
+    () => {
+      assert.throws(
+        () => validateProviderQuote(
+          createValidQuote(),
+          "Wise",
+          expectedQuoteType
+        ),
+        /Invalid expected quote classification/
+      );
+    }
+  );
+}

@@ -1,4 +1,9 @@
 import type { FreshnessStatus } from "./freshness";
+import type { EligibilityStatus } from "./eligibility";
+
+export type QuoteEligibilityStatus =
+  | EligibilityStatus
+  | "live_quote_available";
 
 export type ProviderQuote = {
   provider: string;
@@ -24,4 +29,9 @@ export type ProviderQuote = {
 
   // Rate freshness classification
   freshnessStatus?: FreshnessStatus;
+
+  // Transfer corridor eligibility metadata
+  eligibilityStatus?: QuoteEligibilityStatus;
+  eligibilityReason?: string;
+  eligibilityCheckedAt?: string;
 };

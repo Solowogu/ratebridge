@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 
 const {
   isQuoteEligibleForRecommendation,
+  isQuoteEligibleForIndicativeComparison,
   getQuoteRecommendations,
 } = await import(
   "../app/lib/providers/recommendations.ts"
@@ -34,6 +35,9 @@ function liveQuote(overrides = {}) {
     providerRateUpdatedAt: timestamp(MINUTE),
     retrievedAt: timestamp(),
     freshnessStatus: "fresh",
+    eligibilityStatus: "live_quote_available",
+    eligibilityReason: "Valid live provider quote received.",
+    eligibilityCheckedAt: timestamp(),
     ...overrides,
   };
 }
@@ -54,6 +58,9 @@ function estimatedQuote(overrides = {}) {
     referenceRateRetrievedAt: timestamp(),
     referenceRateSource: "ExchangeRate-API",
     freshnessStatus: "fresh",
+    eligibilityStatus: "provisional",
+    eligibilityReason: "External transfer availability requires verification.",
+    eligibilityCheckedAt: timestamp(),
     ...overrides,
   };
 }
@@ -188,7 +195,7 @@ test("08 - Stored fresh status cannot override stale timestamp", () => {
 
 test("09 - Fresh estimated reference rate is eligible", () => {
   assert.equal(
-    isQuoteEligibleForRecommendation(
+    isQuoteEligibleForIndicativeComparison(
       estimatedQuote(),
       NOW
     ),
@@ -198,7 +205,7 @@ test("09 - Fresh estimated reference rate is eligible", () => {
 
 test("10 - Reference rate exactly 24 hours old is eligible", () => {
   assert.equal(
-    isQuoteEligibleForRecommendation(
+    isQuoteEligibleForIndicativeComparison(
       estimatedQuote({
         referenceRateUpdatedAt:
           timestamp(24 * HOUR),
@@ -211,7 +218,7 @@ test("10 - Reference rate exactly 24 hours old is eligible", () => {
 
 test("11 - Reference rate beyond 24 hours is excluded", () => {
   assert.equal(
-    isQuoteEligibleForRecommendation(
+    isQuoteEligibleForIndicativeComparison(
       estimatedQuote({
         referenceRateUpdatedAt:
           timestamp(24 * HOUR + 1),
@@ -224,7 +231,7 @@ test("11 - Reference rate beyond 24 hours is excluded", () => {
 
 test("12 - Missing reference timestamp is excluded", () => {
   assert.equal(
-    isQuoteEligibleForRecommendation(
+    isQuoteEligibleForIndicativeComparison(
       estimatedQuote({
         referenceRateUpdatedAt: undefined,
       }),
@@ -243,7 +250,7 @@ test("13 - Invalid reference timestamps are excluded", () => {
     123,
   ]) {
     assert.equal(
-      isQuoteEligibleForRecommendation(
+      isQuoteEligibleForIndicativeComparison(
         estimatedQuote({
           referenceRateUpdatedAt: value,
         }),
@@ -256,7 +263,7 @@ test("13 - Invalid reference timestamps are excluded", () => {
 
 test("14 - Future reference timestamp is excluded", () => {
   assert.equal(
-    isQuoteEligibleForRecommendation(
+    isQuoteEligibleForIndicativeComparison(
       estimatedQuote({
         referenceRateUpdatedAt:
           timestamp(-HOUR),
@@ -269,7 +276,7 @@ test("14 - Future reference timestamp is excluded", () => {
 
 test("15 - Recent calculation cannot rescue stale reference rate", () => {
   assert.equal(
-    isQuoteEligibleForRecommendation(
+    isQuoteEligibleForIndicativeComparison(
       estimatedQuote({
         referenceRateUpdatedAt:
           timestamp(25 * HOUR),
@@ -287,7 +294,7 @@ test("15 - Recent calculation cannot rescue stale reference rate", () => {
 
 test("16 - Fresh same-currency estimate is eligible", () => {
   assert.equal(
-    isQuoteEligibleForRecommendation(
+    isQuoteEligibleForIndicativeComparison(
       sameCurrencyQuote(),
       NOW
     ),
@@ -297,7 +304,7 @@ test("16 - Fresh same-currency estimate is eligible", () => {
 
 test("17 - Same-currency calculation at 24-hour boundary is eligible", () => {
   assert.equal(
-    isQuoteEligibleForRecommendation(
+    isQuoteEligibleForIndicativeComparison(
       sameCurrencyQuote({
         calculatedAt: timestamp(24 * HOUR),
       }),
@@ -309,7 +316,7 @@ test("17 - Same-currency calculation at 24-hour boundary is eligible", () => {
 
 test("18 - Old same-currency estimate is excluded", () => {
   assert.equal(
-    isQuoteEligibleForRecommendation(
+    isQuoteEligibleForIndicativeComparison(
       sameCurrencyQuote({
         calculatedAt:
           timestamp(24 * HOUR + 1),
@@ -322,7 +329,7 @@ test("18 - Old same-currency estimate is excluded", () => {
 
 test("19 - Missing same-currency calculation timestamp is excluded", () => {
   assert.equal(
-    isQuoteEligibleForRecommendation(
+    isQuoteEligibleForIndicativeComparison(
       sameCurrencyQuote({
         calculatedAt: undefined,
       }),
@@ -334,7 +341,7 @@ test("19 - Missing same-currency calculation timestamp is excluded", () => {
 
 test("20 - Future same-currency calculation is excluded", () => {
   assert.equal(
-    isQuoteEligibleForRecommendation(
+    isQuoteEligibleForIndicativeComparison(
       sameCurrencyQuote({
         calculatedAt: timestamp(-HOUR),
       }),
@@ -424,7 +431,7 @@ test("24 - Fresh live quote takes priority over higher estimate", () => {
   );
 });
 
-test("25 - Fresh estimate replaces stale live recommendation", () => {
+test("25 - Fresh estimate cannot replace stale live recommendation", () => {
   const result = getQuoteRecommendations(
     [
       liveQuote({
@@ -438,18 +445,16 @@ test("25 - Fresh estimate replaces stale live recommendation", () => {
 
   assert.equal(result.bestLiveProvider, null);
 
-  assert.equal(
-    result.bestProvider.provider,
-    "LemFi"
-  );
+  assert.equal(result.bestProvider, null);
+  assert.equal(result.bestEstimatedProvider.provider, "LemFi");
 
   assert.equal(
     result.excludedProviderCount,
-    1
+    2
   );
 });
 
-test("26 - Fresh estimate replaces unknown live rate", () => {
+test("26 - Fresh estimate cannot replace unknown live rate", () => {
   const result = getQuoteRecommendations(
     [
       liveQuote({
@@ -460,10 +465,8 @@ test("26 - Fresh estimate replaces unknown live rate", () => {
     NOW
   );
 
-  assert.equal(
-    result.bestProvider.provider,
-    "LemFi"
-  );
+  assert.equal(result.bestProvider, null);
+  assert.equal(result.bestEstimatedProvider.provider, "LemFi");
 });
 
 test("27 - All stale quotes produce no recommendation", () => {
@@ -523,7 +526,7 @@ test("29 - Highest eligible live recipient amount wins", () => {
   );
 });
 
-test("30 - Highest eligible estimated recipient amount wins", () => {
+test("30 - Highest indicative estimated recipient amount wins", () => {
   const result = getQuoteRecommendations(
     [
       estimatedQuote({
@@ -539,9 +542,10 @@ test("30 - Highest eligible estimated recipient amount wins", () => {
   );
 
   assert.equal(
-    result.bestProvider.provider,
+    result.bestEstimatedProvider.provider,
     "Provider B"
   );
+  assert.equal(result.bestProvider, null);
 });
 
 test("31 - Higher stale amount cannot win recommendation", () => {
@@ -642,14 +646,16 @@ test("34 - Tie-breaking is independent of input order", () => {
   );
 
   assert.equal(
-    first.bestProvider.provider,
-    second.bestProvider.provider
+    first.bestEstimatedProvider.provider,
+    second.bestEstimatedProvider.provider
   );
 
   assert.equal(
-    first.bestProvider.provider,
+    first.bestEstimatedProvider.provider,
     "Provider A"
   );
+  assert.equal(first.bestProvider, null);
+  assert.equal(second.bestProvider, null);
 });
 
 // ==========================================
@@ -692,11 +698,11 @@ test("35 - Live average excludes estimates and stale live quotes", () => {
 
   assert.equal(
     result.excludedProviderCount,
-    1
+    2
   );
 });
 
-test("36 - Estimated average excludes stale and unknown quotes", () => {
+test("36 - Estimates remain separate from recommendation averages", () => {
   const result = getQuoteRecommendations(
     [
       estimatedQuote({
@@ -724,18 +730,21 @@ test("36 - Estimated average excludes stale and unknown quotes", () => {
 
   assert.equal(
     result.comparableProviders.length,
-    2
+    0
   );
 
   assert.equal(
     result.averageRecipientAmount,
-    950000
+    0
   );
 
   assert.equal(
     result.excludedProviderCount,
-    2
+    4
   );
+  assert.equal(result.indicativeProviderCount, 2);
+  assert.equal(result.bestEstimatedProvider.provider, "Estimate A");
+  assert.equal(result.bestProvider, null);
 });
 
 // ==========================================
@@ -765,10 +774,8 @@ test("37 - Live recommendation expires as time advances", () => {
     "Wise"
   );
 
-  assert.equal(
-    after.bestProvider.provider,
-    "LemFi"
-  );
+  assert.equal(after.bestProvider, null);
+  assert.equal(after.bestEstimatedProvider.provider, "LemFi");
 
   assert.equal(
     after.bestLiveProvider,
@@ -776,7 +783,7 @@ test("37 - Live recommendation expires as time advances", () => {
   );
 });
 
-test("38 - Estimated recommendation expires as time advances", () => {
+test("38 - Indicative estimate expires as time advances", () => {
   const quotes = [
     estimatedQuote({
       referenceRateUpdatedAt: timestamp(),
@@ -794,14 +801,16 @@ test("38 - Estimated recommendation expires as time advances", () => {
   );
 
   assert.equal(
-    before.bestProvider.provider,
+    before.bestEstimatedProvider.provider,
     "LemFi"
   );
 
   assert.equal(
-    after.bestProvider,
+    after.bestEstimatedProvider,
     null
   );
+  assert.equal(before.bestProvider, null);
+  assert.equal(after.bestProvider, null);
 });
 
 test("39 - Recommendation engine preserves original quote data", () => {
@@ -857,11 +866,385 @@ test("40 - Live and estimated category winners remain separate", () => {
 
   assert.equal(
     result.eligibleProviders.length,
-    3
+    1
   );
 
   assert.equal(
     result.excludedProviderCount,
-    0
+    2
   );
+  assert.equal(result.indicativeProviderCount, 2);
+});
+
+// ==========================================
+// STRICT RECOMMENDATION ELIGIBILITY
+// ==========================================
+
+test("41 - Missing live eligibility status is rejected", () => {
+  assert.equal(
+    isQuoteEligibleForRecommendation(
+      liveQuote({ eligibilityStatus: undefined }),
+      NOW
+    ),
+    false
+  );
+});
+
+test("42 - Incorrect live eligibility statuses are rejected", () => {
+  for (const status of [
+    "eligible",
+    "provisional",
+    "unverified",
+    "unsupported",
+    "invalid_request",
+    "unknown",
+    null,
+  ]) {
+    assert.equal(
+      isQuoteEligibleForRecommendation(
+        liveQuote({ eligibilityStatus: status }),
+        NOW
+      ),
+      false
+    );
+  }
+});
+
+test("43 - Missing or invalid live eligibility reason is rejected", () => {
+  for (const reason of [
+    undefined,
+    null,
+    "",
+    "   ",
+    123,
+  ]) {
+    assert.equal(
+      isQuoteEligibleForRecommendation(
+        liveQuote({ eligibilityReason: reason }),
+        NOW
+      ),
+      false
+    );
+  }
+});
+
+test("44 - Missing or invalid eligibility timestamp is rejected", () => {
+  for (const value of [
+    undefined,
+    null,
+    "",
+    "invalid-date",
+    123,
+  ]) {
+    assert.equal(
+      isQuoteEligibleForRecommendation(
+        liveQuote({ eligibilityCheckedAt: value }),
+        NOW
+      ),
+      false
+    );
+  }
+});
+
+test("45 - Future eligibility timestamp is rejected", () => {
+  assert.equal(
+    isQuoteEligibleForRecommendation(
+      liveQuote({
+        eligibilityCheckedAt: timestamp(-MINUTE),
+      }),
+      NOW
+    ),
+    false
+  );
+});
+
+test("46 - Inconsistent live classification is rejected", () => {
+  assert.equal(
+    isQuoteEligibleForRecommendation(
+      liveQuote({ isLive: false }),
+      NOW
+    ),
+    false
+  );
+});
+
+test("47 - Fresh provisional estimate cannot be recommended", () => {
+  const quote = estimatedQuote();
+
+  assert.equal(
+    isQuoteEligibleForRecommendation(quote, NOW),
+    false
+  );
+
+  assert.equal(
+    isQuoteEligibleForIndicativeComparison(quote, NOW),
+    true
+  );
+});
+
+test("48 - Confirmed corridor alone cannot verify estimated pricing", () => {
+  const quote = estimatedQuote({
+    eligibilityStatus: "eligible",
+  });
+
+  assert.equal(
+    isQuoteEligibleForRecommendation(quote, NOW),
+    false
+  );
+
+  assert.equal(
+    isQuoteEligibleForIndicativeComparison(quote, NOW),
+    true
+  );
+});
+
+test("49 - Estimated quote cannot impersonate live eligibility", () => {
+  const quote = estimatedQuote({
+    eligibilityStatus: "live_quote_available",
+  });
+
+  assert.equal(
+    isQuoteEligibleForRecommendation(quote, NOW),
+    false
+  );
+
+  assert.equal(
+    isQuoteEligibleForIndicativeComparison(quote, NOW),
+    false
+  );
+});
+
+test("50 - Inconsistent estimated classification is rejected", () => {
+  const quote = estimatedQuote({ isLive: true });
+
+  assert.equal(
+    isQuoteEligibleForRecommendation(quote, NOW),
+    false
+  );
+
+  assert.equal(
+    isQuoteEligibleForIndicativeComparison(quote, NOW),
+    false
+  );
+});
+
+test("51 - Unverified estimates cannot become indicative winners", () => {
+  for (const status of [
+    "unverified",
+    "unsupported",
+    "invalid_request",
+    "unknown",
+    undefined,
+    null,
+  ]) {
+    assert.equal(
+      isQuoteEligibleForIndicativeComparison(
+        estimatedQuote({ eligibilityStatus: status }),
+        NOW
+      ),
+      false
+    );
+  }
+});
+
+test("52 - Estimated quote requires valid eligibility reason", () => {
+  for (const reason of [
+    undefined,
+    null,
+    "",
+    "   ",
+    123,
+  ]) {
+    assert.equal(
+      isQuoteEligibleForIndicativeComparison(
+        estimatedQuote({ eligibilityReason: reason }),
+        NOW
+      ),
+      false
+    );
+  }
+});
+
+test("53 - Estimated quote requires valid eligibility timestamp", () => {
+  for (const value of [
+    undefined,
+    null,
+    "",
+    "invalid-date",
+    timestamp(-MINUTE),
+  ]) {
+    assert.equal(
+      isQuoteEligibleForIndicativeComparison(
+        estimatedQuote({ eligibilityCheckedAt: value }),
+        NOW
+      ),
+      false
+    );
+  }
+});
+
+test("54 - Invalid exchange rates are rejected", () => {
+  for (const rate of [
+    0,
+    -1,
+    NaN,
+    Infinity,
+    -Infinity,
+    "1000",
+  ]) {
+    assert.equal(
+      isQuoteEligibleForRecommendation(
+        liveQuote({ rate }),
+        NOW
+      ),
+      false
+    );
+
+    assert.equal(
+      isQuoteEligibleForIndicativeComparison(
+        estimatedQuote({ rate }),
+        NOW
+      ),
+      false
+    );
+  }
+});
+
+test("55 - Invalid fees are rejected", () => {
+  for (const fee of [
+    -1,
+    NaN,
+    Infinity,
+    -Infinity,
+    "5",
+  ]) {
+    assert.equal(
+      isQuoteEligibleForRecommendation(
+        liveQuote({ fee }),
+        NOW
+      ),
+      false
+    );
+
+    assert.equal(
+      isQuoteEligibleForIndicativeComparison(
+        estimatedQuote({ fee }),
+        NOW
+      ),
+      false
+    );
+  }
+});
+
+test("56 - Invalid provider identities are rejected", () => {
+  for (const provider of [
+    undefined,
+    null,
+    "",
+    "   ",
+    123,
+  ]) {
+    assert.equal(
+      isQuoteEligibleForRecommendation(
+        liveQuote({ provider }),
+        NOW
+      ),
+      false
+    );
+
+    assert.equal(
+      isQuoteEligibleForIndicativeComparison(
+        estimatedQuote({ provider }),
+        NOW
+      ),
+      false
+    );
+  }
+});
+
+test("57 - Estimates alone produce no recommendation", () => {
+  const result = getQuoteRecommendations(
+    [
+      estimatedQuote(),
+      estimatedQuote({
+        provider: "CadRemit",
+        recipientReceives: 980000,
+      }),
+    ],
+    NOW
+  );
+
+  assert.equal(result.bestProvider, null);
+  assert.equal(result.bestLiveProvider, null);
+  assert.equal(result.bestEstimatedProvider.provider, "CadRemit");
+  assert.equal(result.eligibleProviders.length, 0);
+  assert.equal(result.indicativeProviderCount, 2);
+  assert.equal(result.comparableProviders.length, 0);
+  assert.equal(result.averageRecipientAmount, 0);
+  assert.equal(result.excludedProviderCount, 2);
+});
+
+test("58 - Higher unverified estimate cannot win indicative comparison", () => {
+  const result = getQuoteRecommendations(
+    [
+      estimatedQuote(),
+      estimatedQuote({
+        provider: "Unverified Provider",
+        recipientReceives: 2000000,
+        eligibilityStatus: "unverified",
+      }),
+    ],
+    NOW
+  );
+
+  assert.equal(result.bestProvider, null);
+  assert.equal(result.bestEstimatedProvider.provider, "LemFi");
+  assert.equal(result.indicativeProviderCount, 1);
+});
+
+test("59 - Fresh live quote without eligibility metadata cannot win", () => {
+  const result = getQuoteRecommendations(
+    [
+      liveQuote({
+        provider: "Invalid Live Provider",
+        recipientReceives: 2000000,
+        eligibilityStatus: undefined,
+      }),
+      liveQuote(),
+    ],
+    NOW
+  );
+
+  assert.equal(result.bestProvider.provider, "Wise");
+  assert.equal(result.eligibleProviders.length, 1);
+  assert.equal(result.excludedProviderCount, 1);
+});
+
+test("60 - Fresh live recovery restores recommendation without promoting estimates", () => {
+  const estimate = estimatedQuote({
+    recipientReceives: 2000000,
+  });
+
+  const before = getQuoteRecommendations(
+    [
+      liveQuote({
+        providerRateUpdatedAt: timestamp(10 * MINUTE),
+      }),
+      estimate,
+    ],
+    NOW
+  );
+
+  const after = getQuoteRecommendations(
+    [liveQuote(), estimate],
+    NOW
+  );
+
+  assert.equal(before.bestProvider, null);
+  assert.equal(before.bestEstimatedProvider.provider, "LemFi");
+
+  assert.equal(after.bestProvider.provider, "Wise");
+  assert.equal(after.bestEstimatedProvider.provider, "LemFi");
+  assert.equal(after.eligibleProviders.length, 1);
+  assert.equal(after.indicativeProviderCount, 1);
 });

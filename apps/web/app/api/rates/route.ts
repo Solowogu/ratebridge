@@ -1,6 +1,14 @@
 
 import { NextRequest, NextResponse } from "next/server.js";
 
+import {
+  createReferenceRateToken,
+} from "../../lib/providers/reference-rate-token";
+
+import {
+  isSupportedCurrency,
+} from "../../lib/providers/route-config";
+
 type FrankfurterRateResponse = {
   date: string;
   base: string;
@@ -278,6 +286,39 @@ async function fetchRate(
   };
 }
 
+function createSafeReferenceRateToken(
+  fromCurrency: string,
+  toCurrency: string,
+  rate: number,
+  date: string,
+  source: string,
+  historicalFallback: boolean
+): string | null {
+  if (
+    !isSupportedCurrency(fromCurrency) ||
+    !isSupportedCurrency(toCurrency)
+  ) {
+    return null;
+  }
+
+  try {
+    return createReferenceRateToken({
+      fromCurrency,
+      toCurrency,
+      rate,
+      date,
+      source,
+      historicalFallback,
+    });
+  } catch {
+    console.error(
+      "Reference-rate token issuance failed."
+    );
+
+    return null;
+  }
+}
+
 export async function GET(
   request: NextRequest
 ) {
@@ -319,13 +360,31 @@ export async function GET(
   }
 
   if (from === to) {
+    const date = getTodayUtc();
+    const source = "Same currency";
+
+    const referenceRateToken =
+      createSafeReferenceRateToken(
+        from,
+        to,
+        1,
+        date,
+        source,
+        false
+      );
+
     return NextResponse.json({
       rate: 1,
       base: from,
       target: to,
-      date: getTodayUtc(),
-      source: "Same currency",
+      date,
+      source,
       historicalFallback: false,
+      referenceRateToken,
+    }, {
+      headers: {
+        "Cache-Control": "no-store",
+      },
     });
   }
 
@@ -459,6 +518,19 @@ export async function GET(
       );
     }
 
+    const historicalFallback =
+      Boolean(result.historicalFallback);
+
+    const referenceRateToken =
+      createSafeReferenceRateToken(
+        from,
+        to,
+        result.rate,
+        result.date,
+        source,
+        historicalFallback
+      );
+
     return NextResponse.json({
       rate: result.rate,
       base: from,
@@ -466,8 +538,12 @@ export async function GET(
       date: result.date,
       source,
       components,
-      historicalFallback:
-        Boolean(result.historicalFallback),
+      historicalFallback,
+      referenceRateToken,
+    }, {
+      headers: {
+        "Cache-Control": "no-store",
+      },
     });
   } catch (error) {
     return NextResponse.json(

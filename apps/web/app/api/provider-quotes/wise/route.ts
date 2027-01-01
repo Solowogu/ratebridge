@@ -52,7 +52,7 @@ export async function POST(request: NextRequest) {
       amount
     );
 
-    const quote = validateProviderQuote(rawQuote, "Wise");
+    const quote = validateProviderQuote(rawQuote, "Wise", "live");
 
     return NextResponse.json({
       success: true,

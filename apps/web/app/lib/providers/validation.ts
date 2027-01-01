@@ -2,7 +2,8 @@ import type { ProviderQuote } from "./types";
 
 export function validateProviderQuote(
   quote: ProviderQuote,
-  expectedProvider: string
+  expectedProvider: string,
+  expectedQuoteType: ProviderQuote["quoteType"]
 ): ProviderQuote {
   if (!quote || typeof quote !== "object") {
     throw new Error("Invalid provider quote.");
@@ -45,6 +46,17 @@ export function validateProviderQuote(
 
   if (quote.isLive !== (quote.quoteType === "live")) {
     throw new Error("Inconsistent provider quote classification.");
+  }
+
+  if (
+    expectedQuoteType !== "live" &&
+    expectedQuoteType !== "estimated"
+  ) {
+    throw new Error("Invalid expected quote classification.");
+  }
+
+  if (quote.quoteType !== expectedQuoteType) {
+    throw new Error("Unauthorized provider quote classification.");
   }
 
   if (

@@ -7,6 +7,7 @@ import QuoteTimestamp from "./QuoteTimestamp";
 import ProviderDetailsModal from "./ProviderDetailsModal";
 import { trackProviderVisit } from "../lib/analytics";
 import type { ProviderQuote } from "../lib/providers";
+import type { CorridorDecision } from "../lib/providers/corridor-filter";
 import { providers } from "../data/providers";
 import { getQuoteRecommendations } from "../lib/providers/recommendations";
 
@@ -25,6 +26,7 @@ type ResultsTableProps = {
   toCurrency: string;
   providerQuotes: ProviderQuote[];
   unavailableProviders: string[];
+  excludedProviders: CorridorDecision[];
 };
 
 const badgeClasses = {
@@ -43,6 +45,7 @@ export default function ResultsTable({
   toCurrency,
   providerQuotes,
   unavailableProviders,
+  excludedProviders,
 }: ResultsTableProps) {
   const [sortBy, setSortBy] = useState<
     "bestValue" | "lowestFee"
@@ -305,6 +308,43 @@ export default function ResultsTable({
                   Some providers are temporarily unavailable:{" "}
                   {unavailableProviders.join(", ")}.
                 </p>
+              )}
+
+              {excludedProviders.length > 0 && (
+                <div
+                  className="mt-3 rounded-lg border border-gray-200 bg-gray-50 p-3"
+                  role="status"
+                >
+                  <p className="text-sm font-semibold text-gray-800">
+                    Providers excluded from this comparison
+                  </p>
+
+                  <p className="mt-1 text-xs text-gray-600">
+                    Transfer corridor: {fromCurrency} → {toCurrency}
+                  </p>
+
+                  <ul className="mt-2 space-y-2">
+                    {excludedProviders.map((decision) => (
+                      <li
+                        key={decision.provider}
+                        className="text-sm text-gray-700"
+                      >
+                        <span className="font-medium">
+                          {decision.provider}
+                        </span>
+                        <span className="block text-xs text-gray-600">
+                          {decision.reason}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+
+                  <p className="mt-3 text-xs text-gray-500">
+                    Exclusion does not necessarily mean that a provider
+                    cannot support your transfer. Confirm availability
+                    directly with the provider.
+                  </p>
+                </div>
               )}
             </div>
 

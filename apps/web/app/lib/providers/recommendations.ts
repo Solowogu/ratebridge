@@ -7,29 +7,83 @@ import {
   REFERENCE_RATE_MAX_AGE_MS,
 } from "./freshness";
 
+function hasValidQuoteValues(
+  quote: ProviderQuote,
+  now: number
+): boolean {
+  return (
+    Number.isFinite(now) &&
+    typeof quote.provider === "string" &&
+    quote.provider.trim().length > 0 &&
+    Number.isFinite(quote.rate) &&
+    quote.rate > 0 &&
+    Number.isFinite(quote.fee) &&
+    quote.fee >= 0 &&
+    Number.isFinite(quote.recipientReceives) &&
+    quote.recipientReceives > 0
+  );
+}
+
+function hasValidEligibilityMetadata(
+  quote: ProviderQuote,
+  now: number
+): boolean {
+  return (
+    typeof quote.eligibilityReason === "string" &&
+    quote.eligibilityReason.trim().length > 0 &&
+    typeof quote.eligibilityCheckedAt === "string" &&
+    Number.isFinite(
+      Date.parse(quote.eligibilityCheckedAt)
+    ) &&
+    Date.parse(quote.eligibilityCheckedAt) <= now
+  );
+}
+
 export function isQuoteEligibleForRecommendation(
   quote: ProviderQuote,
   now: number
 ): boolean {
   if (
-    !Number.isFinite(now) ||
-    !Number.isFinite(quote.recipientReceives) ||
-    quote.recipientReceives <= 0
+    !hasValidQuoteValues(quote, now) ||
+    !hasValidEligibilityMetadata(quote, now)
   ) {
     return false;
   }
 
-  if (quote.quoteType === "live") {
-    return (
-      getFreshnessStatus(
-        quote.providerRateUpdatedAt,
-        LIVE_QUOTE_MAX_AGE_MS,
-        now
-      ) === "fresh"
-    );
+  if (
+    quote.quoteType !== "live" ||
+    quote.isLive !== true ||
+    quote.eligibilityStatus !== "live_quote_available"
+  ) {
+    return false;
   }
 
-  if (quote.quoteType !== "estimated") {
+  return (
+    getFreshnessStatus(
+      quote.providerRateUpdatedAt,
+      LIVE_QUOTE_MAX_AGE_MS,
+      now
+    ) === "fresh"
+  );
+}
+
+export function isQuoteEligibleForIndicativeComparison(
+  quote: ProviderQuote,
+  now: number
+): boolean {
+  if (
+    !hasValidQuoteValues(quote, now) ||
+    !hasValidEligibilityMetadata(quote, now) ||
+    quote.quoteType !== "estimated" ||
+    quote.isLive !== false
+  ) {
+    return false;
+  }
+
+  if (
+    quote.eligibilityStatus !== "eligible" &&
+    quote.eligibilityStatus !== "provisional"
+  ) {
     return false;
   }
 
@@ -105,8 +159,12 @@ export function getQuoteRecommendations<
     (quote) => quote.quoteType === "live"
   );
 
-  const estimatedProviders = eligibleProviders.filter(
-    (quote) => quote.quoteType === "estimated"
+  const estimatedProviders = quotes.filter(
+    (quote) =>
+      isQuoteEligibleForIndicativeComparison(
+        quote,
+        now
+      )
   );
 
   const bestLiveProvider = findBestQuote(
@@ -117,13 +175,10 @@ export function getQuoteRecommendations<
     estimatedProviders
   );
 
-  const bestProvider =
-    bestLiveProvider ?? bestEstimatedProvider;
+  const bestProvider = bestLiveProvider;
 
   const comparableProviders = bestProvider
-    ? bestProvider.quoteType === "live"
-      ? liveProviders
-      : estimatedProviders
+    ? liveProviders
     : [];
 
   const averageRecipientAmount =
@@ -146,5 +201,7 @@ export function getQuoteRecommendations<
     averageRecipientAmount,
     excludedProviderCount:
       quotes.length - eligibleProviders.length,
+    indicativeProviderCount:
+      estimatedProviders.length,
   };
 }

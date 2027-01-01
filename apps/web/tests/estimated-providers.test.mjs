@@ -52,7 +52,7 @@ const providers = [
     getQuote: getCadRemitQuote,
     multiplier: 0.994,
     fee: 0,
-    deliveryTime: "Instant to 2 days",
+    deliveryTime: "Instant, according to CadRemit",
   },
   {
     name: "CurrencyFair",
@@ -427,9 +427,7 @@ for (const provider of providers) {
       -Infinity,
     ];
 
-    const expectedError = new RegExp(
-      `Invalid ${errorName} reference exchange rate`
-    );
+    const expectedError = /^Error: Invalid reference exchange rate\.$/;
 
     for (const rate of invalidRates) {
       await assert.rejects(
@@ -485,3 +483,461 @@ for (const provider of providers) {
     assert.equal(fetchCalls, 0);
   });
 }
+
+function assertCadRemitEurPricing(
+  quote,
+  amount,
+  expectedFee
+) {
+  assertPricing(
+    quote,
+    {
+      name: "CadRemit",
+      multiplier: 1,
+      fee: expectedFee,
+      deliveryTime:
+        "Instant, subject to recipient bank processing"
+    },
+    1,
+    amount
+  );
+
+  assert.equal(quote.rate, 1);
+  assert.equal(quote.freshnessStatus, "fresh");
+  assert.equal(fetchCalls, 0);
+}
+
+test("CadRemit adapter generates dedicated EUR-EUR estimated pricing", async () => {
+  const startedAt = Date.now();
+
+  const quote = await getCadRemitQuote(
+    "EUR", "EUR", 1000, 1
+  );
+
+  assertCadRemitEurPricing(quote, 1000, 9);
+  assertCalculationTimestamp(quote, startedAt);
+});
+
+test("CadRemit adapter applies the EUR-EUR minimum fee", async () => {
+  for (const amount of [3.01, 10, 100, 200, 300]) {
+    const quote = await getCadRemitQuote(
+      "EUR", "EUR", amount, 1
+    );
+
+    assertCadRemitEurPricing(quote, amount, 3);
+  }
+});
+
+test("CadRemit adapter applies EUR-EUR percentage fees", async () => {
+  for (const [amount, fee] of [
+    [500, 4.5],
+    [1000, 9],
+    [5000, 45],
+    [10000, 90]
+  ]) {
+    const quote = await getCadRemitQuote(
+      "EUR", "EUR", amount, 1
+    );
+
+    assertCadRemitEurPricing(quote, amount, fee);
+  }
+});
+
+test("CadRemit adapter rejects insufficient EUR-EUR budgets", async () => {
+  for (const amount of [0.01, 1, 2, 2.99, 3]) {
+    await assert.rejects(
+      () => getCadRemitQuote(
+        "EUR", "EUR", amount, 1
+      ),
+      /Fee exceeds available transfer amount/
+    );
+  }
+
+  assert.equal(fetchCalls, 0);
+});
+
+test("CadRemit adapter accepts numerical EUR-EUR reference rates", async () => {
+  const quote = await getCadRemitQuote(
+    "EUR", "EUR", 500, 1
+  );
+
+  assertCadRemitEurPricing(quote, 500, 4.5);
+});
+
+test("CadRemit adapter accepts structured EUR-EUR reference rates", async () => {
+  const startedAt = Date.now();
+
+  const reference = createReference({
+    rate: 1
+  });
+
+  const quote = await getCadRemitQuote(
+    "EUR", "EUR", 1000, reference
+  );
+
+  assertCadRemitEurPricing(quote, 1000, 9);
+  assertCalculationTimestamp(quote, startedAt);
+});
+
+test("CadRemit adapter requires no external EUR-EUR reference request", async () => {
+  const startedAt = Date.now();
+
+  const quote = await getCadRemitQuote(
+    "EUR", "EUR", 1000
+  );
+
+  assertCadRemitEurPricing(quote, 1000, 9);
+  assertCalculationTimestamp(quote, startedAt);
+  assert.equal(fetchCalls, 0);
+});
+
+test("CadRemit adapter normalizes EUR-EUR currency codes", async () => {
+  const quote = await getCadRemitQuote(
+    " eur ", " eur ", 1000, 1
+  );
+
+  assertCadRemitEurPricing(quote, 1000, 9);
+});
+
+test("CadRemit adapter rejects unresolved EUR-USD pricing", async () => {
+  await assert.rejects(
+    () => getCadRemitQuote(
+      "EUR", "USD", 1000, 1.1
+    ),
+    /unresolved|unknown/i
+  );
+
+  assert.equal(fetchCalls, 0);
+});
+
+test("CadRemit adapter rejects unresolved EUR-NGN pricing", async () => {
+  await assert.rejects(
+    () => getCadRemitQuote(
+      "EUR", "NGN", 1000, 1500
+    ),
+    /unresolved|unknown/i
+  );
+
+  assert.equal(fetchCalls, 0);
+});
+
+test("CadRemit adapter prevents EUR cross-currency pricing fallback", async () => {
+  for (const [target, rate] of [
+    ["USD", 1.1],
+    ["NGN", 1500]
+  ]) {
+    for (const amount of [
+      1, 100, 500, 1000, 5000, 10000
+    ]) {
+      await assert.rejects(
+        () => getCadRemitQuote(
+          "EUR", target, amount, rate
+        ),
+        /unresolved|unknown/i
+      );
+
+      await assert.rejects(
+        () => getCadRemitQuote(
+          " eur ",
+          " " + target.toLowerCase() + " ",
+          amount,
+          createReference({ rate })
+        ),
+        /unresolved|unknown/i
+      );
+    }
+  }
+
+  assert.equal(fetchCalls, 0);
+});
+
+test("CadRemit adapter preserves existing CAD and USD pricing behaviour", async () => {
+  const domestic = await getCadRemitQuote(
+    "CAD", "CAD", 1000, 1
+  );
+
+  assert.equal(domestic.rate, 1);
+  assert.equal(domestic.fee, 3);
+  assert.equal(domestic.recipientReceives, 997);
+  assert.equal(domestic.isLive, false);
+  assert.equal(domestic.quoteType, "estimated");
+
+  const nigeria = await getCadRemitQuote(
+    "CAD", "NGN", 1000, 1000
+  );
+
+  assertPricing(
+    nigeria,
+    {
+      name: "CadRemit",
+      multiplier: 0.994,
+      fee: 0,
+      deliveryTime: "Instant, according to CadRemit"
+    }
+  );
+
+  await assert.rejects(
+    () => getCadRemitQuote(
+      "CAD", "USD", 1000, 0.75
+    ),
+    /unresolved|unknown/i
+  );
+
+  await assert.rejects(
+    () => getCadRemitQuote(
+      "USD", "USD", 1000, 1
+    ),
+    /unresolved|unknown/i
+  );
+
+  assert.equal(fetchCalls, 0);
+});
+
+test("CadRemit adapter rejects conflicting NGN-NGN pricing", async () => {
+  await assert.rejects(
+    () => getCadRemitQuote(
+      "NGN", "NGN", 100000, 1
+    ),
+    /Unresolved pricing evidence/
+  );
+
+  assert.equal(fetchCalls, 0);
+});
+
+test("CadRemit adapter prevents NGN-NGN legacy zero-fee fallback", async () => {
+  for (const amount of [
+    1, 200, 201, 1000, 10000, 100000
+  ]) {
+    await assert.rejects(
+      () => getCadRemitQuote(
+        "NGN", "NGN", amount, 1
+      ),
+      /Unresolved pricing evidence/
+    );
+  }
+
+  assert.equal(fetchCalls, 0);
+});
+
+test("CadRemit adapter withholds disputed NGN-NGN percentage and capped fees", async () => {
+  for (const amount of [
+    399999, 400000, 400001,
+    1000000, 3999999, 4000000,
+    4000001, 10000000
+  ]) {
+    await assert.rejects(
+      () => getCadRemitQuote(
+        "NGN", "NGN", amount, 1
+      ),
+      /Unresolved pricing evidence/
+    );
+  }
+
+  assert.equal(fetchCalls, 0);
+});
+
+test("CadRemit adapter rejects NGN-NGN structured reference pricing", async () => {
+  await assert.rejects(
+    () => getCadRemitQuote(
+      "NGN", "NGN", 100000,
+      createReference({ rate: 1 })
+    ),
+    /Unresolved pricing evidence/
+  );
+
+  assert.equal(fetchCalls, 0);
+});
+
+test("CadRemit adapter rejects NGN-NGN pricing without external requests", async () => {
+  await assert.rejects(
+    () => getCadRemitQuote(
+      "NGN", "NGN", 100000
+    ),
+    /Unresolved pricing evidence/
+  );
+
+  assert.equal(fetchCalls, 0);
+});
+
+test("CadRemit adapter rejects unknown NGN-USD pricing", async () => {
+  await assert.rejects(
+    () => getCadRemitQuote(
+      "NGN", "USD", 100000, 0.00065
+    ),
+    /Unresolved pricing evidence/
+  );
+
+  assert.equal(fetchCalls, 0);
+});
+
+test("CadRemit adapter prevents NGN-USD legacy pricing fallback", async () => {
+  for (const amount of [
+    1, 1000, 10000, 100000,
+    1000000, 10000000
+  ]) {
+    await assert.rejects(
+      () => getCadRemitQuote(
+        "NGN", "USD", amount, 0.00065
+      ),
+      /Unresolved pricing evidence/
+    );
+  }
+
+  assert.equal(fetchCalls, 0);
+});
+
+test("CadRemit adapter cannot resolve NGN-USD pricing with numerical reference rates", async () => {
+  for (const rate of [
+    0.0005, 0.00065, 0.001, 1
+  ]) {
+    await assert.rejects(
+      () => getCadRemitQuote(
+        "NGN", "USD", 100000, rate
+      ),
+      /Unresolved pricing evidence/
+    );
+  }
+
+  assert.equal(fetchCalls, 0);
+});
+
+test("CadRemit adapter rejects NGN pricing regardless of reference freshness", async () => {
+  for (const [target, rate] of [
+    ["NGN", 1],
+    ["USD", 0.00065]
+  ]) {
+    for (const reference of [
+      createReference({ rate }),
+      createReference({
+        rate,
+        updatedAt: new Date(
+          Date.now() - 25 * HOUR_MS
+        ).toISOString()
+      }),
+      createReference({
+        rate,
+        updatedAt: null
+      }),
+      createReference({
+        rate,
+        updatedAt: "invalid-date"
+      }),
+      createReference({
+        rate,
+        updatedAt: new Date(
+          Date.now() + HOUR_MS
+        ).toISOString()
+      })
+    ]) {
+      await assert.rejects(
+        () => getCadRemitQuote(
+          "NGN", target, 100000, reference
+        ),
+        /Unresolved pricing evidence/
+      );
+    }
+  }
+
+  assert.equal(fetchCalls, 0);
+});
+
+test("CadRemit adapter rejects NGN-USD pricing after direct reference retrieval", async () => {
+  const updatedAtUnix =
+    Math.floor(Date.now() / 1000) - 3600;
+
+  globalThis.fetch = async () => {
+    fetchCalls++;
+
+    return Response.json({
+      result: "success",
+      base_code: "NGN",
+      target_code: "USD",
+      conversion_rate: 0.00065,
+      time_last_update_unix: updatedAtUnix,
+      time_next_update_unix:
+        updatedAtUnix + 86400
+    });
+  };
+
+  await assert.rejects(
+    () => getCadRemitQuote(
+      "NGN", "USD", 100000
+    ),
+    /Unresolved pricing evidence/
+  );
+
+  assert.ok(fetchCalls <= 1);
+});
+
+test("CadRemit adapter preserves NGN pricing safeguards after normalization", async () => {
+  for (const [target, rate] of [
+    [" ngn ", 1],
+    [" usd ", 0.00065]
+  ]) {
+    await assert.rejects(
+      () => getCadRemitQuote(
+        " ngn ", target, 100000, rate
+      ),
+      /Unresolved pricing evidence/
+    );
+
+    await assert.rejects(
+      () => getCadRemitQuote(
+        " ngn ", target, 100000,
+        createReference({ rate })
+      ),
+      /Unresolved pricing evidence/
+    );
+  }
+
+  assert.equal(fetchCalls, 0);
+});
+
+test("CadRemit adapter NGN safeguards preserve existing corridor pricing", async () => {
+  const domestic = await getCadRemitQuote(
+    "CAD", "CAD", 1000, 1
+  );
+
+  assert.equal(domestic.rate, 1);
+  assert.equal(domestic.fee, 3);
+  assert.equal(domestic.recipientReceives, 997);
+  assert.equal(domestic.isLive, false);
+  assert.equal(domestic.quoteType, "estimated");
+  assert.equal(domestic.source, "PagoSync estimate");
+
+  const nigeria = await getCadRemitQuote(
+    "CAD", "NGN", 1000, 1000
+  );
+
+  assertPricing(
+    nigeria,
+    {
+      name: "CadRemit",
+      multiplier: 0.994,
+      fee: 0,
+      deliveryTime: "Instant, according to CadRemit"
+    }
+  );
+
+  const europe = await getCadRemitQuote(
+    "EUR", "EUR", 1000, 1
+  );
+
+  assertCadRemitEurPricing(europe, 1000, 9);
+
+  for (const [from, to, rate] of [
+    ["CAD", "USD", 0.75],
+    ["USD", "USD", 1],
+    ["EUR", "USD", 1.1],
+    ["EUR", "NGN", 1500]
+  ]) {
+    await assert.rejects(
+      () => getCadRemitQuote(
+        from, to, 1000, rate
+      ),
+      /Unresolved pricing evidence/
+    );
+  }
+
+  assert.equal(fetchCalls, 0);
+});

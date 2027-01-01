@@ -1,107 +1,58 @@
-import { auth } from "../../../auth"; 
-import { NextRequest, NextResponse } from "next/server";
+import { auth } from "../../../auth";
+import { NextRequest } from "next/server";
 import { sql } from "../../lib/db";
 
-type ComparisonRequest = {
-  amount: number;
-  fromCurrency: string;
-  toCurrency: string;
-  referenceRate: number;
-  bestProvider: string;
-  bestRecipientAmount: number;
-};
+import {
+  handleSaveComparison,
+} from "./handler";
 
 export async function POST(request: NextRequest) {
-  try {
-    const session = await auth();
+  return handleSaveComparison(
+    request,
 
-if (!session?.user?.id) {
-  return NextResponse.json(
-    {
-      success: false,
-      error: "You must be logged in to save comparison history.",
+    async () => {
+      const session = await auth();
+
+      return session?.user?.id ?? null;
     },
-    { status: 401 }
-  );
-}
 
-    const body: ComparisonRequest = await request.json();
+    async (payload) => {
+      const result = await sql`
+        INSERT INTO comparisons (
+          user_id,
+          amount,
+          from_currency,
+          to_currency,
+          reference_rate,
+          best_provider,
+          best_recipient_amount,
+          recommendation_token_id
+        )
+        VALUES (
+          ${payload.userId},
+          ${payload.amount},
+          ${payload.fromCurrency},
+          ${payload.toCurrency},
+          ${payload.referenceRate},
+          ${payload.quote.provider},
+          ${payload.quote.recipientReceives},
+          ${payload.tokenId}
+        )
+        ON CONFLICT (recommendation_token_id)
+        DO NOTHING
+        RETURNING
+          id,
+          user_id,
+          amount,
+          from_currency,
+          to_currency,
+          reference_rate,
+          best_provider,
+          best_recipient_amount,
+          created_at
+      `;
 
-    const {
-      amount,
-      fromCurrency,
-      toCurrency,
-      referenceRate,
-      bestProvider,
-      bestRecipientAmount,
-    } = body;
-
-    if (
-      !Number.isFinite(amount) ||
-      amount <= 0 ||
-      !fromCurrency ||
-      !toCurrency ||
-      !Number.isFinite(referenceRate) ||
-      referenceRate <= 0 ||
-      !bestProvider ||
-      !Number.isFinite(bestRecipientAmount)
-    ) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "Invalid comparison data.",
-        },
-        { status: 400 }
-      );
+      return result[0] ?? null;
     }
-
-    const result = await sql`
-      INSERT INTO comparisons (
-  user_id,
-  amount,
-  from_currency,
-  to_currency,
-  reference_rate,
-  best_provider,
-  best_recipient_amount
-)
-VALUES (
-  ${session.user.id},
-  ${amount},
-  ${fromCurrency.toUpperCase()},
-  ${toCurrency.toUpperCase()},
-  ${referenceRate},
-  ${bestProvider},
-  ${bestRecipientAmount}
-)
-      RETURNING
-        id,
-        user_id,
-        amount,
-        from_currency,
-        to_currency,
-        reference_rate,
-        best_provider,
-        best_recipient_amount,
-        created_at
-    `;
-
-    return NextResponse.json(
-      {
-        success: true,
-        comparison: result[0],
-      },
-      { status: 201 }
-    );
-  } catch (error) {
-    console.error("Failed to save comparison:", error);
-
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Unable to save the comparison.",
-      },
-      { status: 500 }
-    );
-  }
+  );
 }

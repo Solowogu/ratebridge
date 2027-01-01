@@ -6,6 +6,7 @@ import { FormEvent, useState } from "react";
 import ResultsTable from "./ResultsTable";
 import { providers } from "../data/providers";
 import type { ProviderQuote } from "../lib/providers";
+import type { CorridorDecision } from "../lib/providers/corridor-filter";
 
 type RateComponent = {
   from: string;
@@ -16,6 +17,7 @@ type RateComponent = {
 };
 
 type RateResponse = {
+  referenceRateToken?: string | null;
   rate?: number;
   base?: string;
   target?: string;
@@ -64,6 +66,8 @@ export default function ExchangeForm() {
     useState<ProviderQuote[]>([]);
   const [unavailableProviders, setUnavailableProviders] =
     useState<string[]>([]);
+  const [excludedProviders, setExcludedProviders] =
+    useState<CorridorDecision[]>([]);
   const [submittedAmount, setSubmittedAmount] = useState<number | null>(null);
   const [submittedFrom, setSubmittedFrom] = useState("");
   const [submittedTo, setSubmittedTo] = useState("");
@@ -86,6 +90,9 @@ export default function ExchangeForm() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setProviderQuotes([]);
+    setUnavailableProviders([]);
+    setExcludedProviders([]);
     setHistoricalFallback(false);
     setRateDate("");
     setRateSource("");
@@ -106,6 +113,8 @@ export default function ExchangeForm() {
     setLiveRate(null);
 
     let liveProviderQuotes: ProviderQuote[] = [];
+    let recommendationToken: string | null = null;
+    let recommendationStatus: string | null = null;
     try {
       const response = await fetch(
         `/api/rates?from=${encodeURIComponent(
@@ -131,6 +140,8 @@ export default function ExchangeForm() {
               fromCurrency,
               toCurrency,
               amount: numericAmount,
+              referenceRateToken:
+                data.referenceRateToken ?? null,
             }),
           }
         );
@@ -143,22 +154,40 @@ export default function ExchangeForm() {
           Array.isArray(providerData.quotes)
         ) {
           liveProviderQuotes = providerData.quotes;
+
+          recommendationToken =
+            typeof providerData.recommendationToken === "string"
+              ? providerData.recommendationToken
+              : null;
+
+          recommendationStatus =
+            typeof providerData.recommendationStatus === "string"
+              ? providerData.recommendationStatus
+              : null;
+
           setProviderQuotes(liveProviderQuotes);
           setUnavailableProviders(
             Array.isArray(providerData.unavailableProviders)
               ? providerData.unavailableProviders
               : []
           );
+          setExcludedProviders(
+            Array.isArray(providerData.excludedProviders)
+              ? providerData.excludedProviders
+              : []
+          );
         } else {
           liveProviderQuotes = [];
           setProviderQuotes([]);
           setUnavailableProviders([]);
+          setExcludedProviders([]);
         }
 
       } catch {
         liveProviderQuotes = [];
         setProviderQuotes([]);
         setUnavailableProviders([]);
+        setExcludedProviders([]);
       }
       setSubmittedAmount(numericAmount);
       setSubmittedFrom(fromCurrency);
@@ -180,31 +209,11 @@ export default function ExchangeForm() {
         });
       }
 
-      // Use the same provider quotes as the comparison table.
-      // Prioritize verified live quotes over estimates.
-      const availableQuotes = liveProviderQuotes.filter(
-        (quote) =>
-          providers.some(
-            (provider) => provider.name === quote.provider
-          )
-      );
-
-      const liveQuotes = availableQuotes.filter(
-        (quote) => quote.quoteType === "live"
-      );
-
-      const estimatedQuotes = availableQuotes.filter(
-        (quote) => quote.quoteType === "estimated"
-      );
-
-      const recommendationPool =
-        liveQuotes.length > 0 ? liveQuotes : estimatedQuotes;
-
-      const bestProvider = [...recommendationPool].sort(
-        (first, second) =>
-          second.recipientReceives - first.recipientReceives
-      )[0];
-      if (bestProvider) {
+      // Save only a server-authorized recommendation.
+      if (
+        recommendationStatus === "authorized" &&
+        recommendationToken
+      ) {
         try {
           const saveResponse = await fetch("/api/comparisons", {
             method: "POST",
@@ -212,12 +221,7 @@ export default function ExchangeForm() {
               "Content-Type": "application/json",
             },
             body: JSON.stringify({
-              amount: numericAmount,
-              fromCurrency,
-              toCurrency,
-              referenceRate: data.rate,
-              bestProvider: bestProvider.provider,
-              bestRecipientAmount: bestProvider.recipientReceives,
+              recommendationToken,
             }),
           });
 
@@ -225,10 +229,16 @@ export default function ExchangeForm() {
             await saveResponse.json();
 
           if (saveResponse.ok && saveData.success) {
-            setSaveMessage("Comparison saved successfully.");
+            setSaveMessage(
+              "Comparison saved successfully."
+            );
           } else if (saveResponse.status === 401) {
             setSaveMessage(
               "Your comparison is ready. Log in or create an account to save it to your history."
+            );
+          } else if (saveResponse.status === 409) {
+            setSaveMessage(
+              "This recommendation has already been saved."
             );
           } else {
             setSaveMessage(
@@ -240,6 +250,22 @@ export default function ExchangeForm() {
             "Results displayed, but the comparison was not saved."
           );
         }
+      } else if (
+        recommendationStatus === "authentication_required"
+      ) {
+        setSaveMessage(
+          "Your comparison is ready. Log in or create an account to save it to your history."
+        );
+      } else if (
+        recommendationStatus === "no_eligible_live_quote"
+      ) {
+        setSaveMessage(
+          "Comparison completed. No eligible fresh live quote is available, so no recommended provider was saved to your history."
+        );
+      } else {
+        setSaveMessage(
+          "Results displayed, but no server-authorized recommendation was available to save."
+        );
       }
     } catch (error) {
       setError(
@@ -474,6 +500,7 @@ export default function ExchangeForm() {
                 toCurrency={submittedTo}
                 providerQuotes={providerQuotes}
                 unavailableProviders={unavailableProviders}
+                excludedProviders={excludedProviders}
               />
               <RateHistoryChart
                 fromCurrency={submittedFrom}
