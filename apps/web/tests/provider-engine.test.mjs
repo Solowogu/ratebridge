@@ -2123,3 +2123,227 @@ test("engine NGN safeguards preserve existing CadRemit corridor estimates", asyn
     assert.equal(referenceCalls, 1);
     assert.equal(wiseCalls, 3);
 });
+
+
+for (const target of ["CAD", "USD", "GBP", "EUR"]) {
+    test(
+        "engine excludes Wise after explicit route rejection for NGN-" + target,
+        async () => {
+            const defaultFetch = globalThis.fetch;
+
+            globalThis.fetch = async (url, options) => {
+                if (new URL(String(url)).hostname === "api.wise.com") {
+                    wiseCalls++;
+
+                    return Response.json({
+                        errors: [{
+                            code: "error.route.not.supported",
+                            arguments: [{
+                                source: "NGN",
+                                target,
+                            }],
+                        }],
+                    }, { status: 422 });
+                }
+
+                return defaultFetch(url, options);
+            };
+
+            const result = await getProviderQuotes(
+                "NGN", target, 1000000
+            );
+
+            const exclusions = result.excludedProviders.filter(
+                (item) => item.provider === "Wise"
+            );
+
+            assert.equal(exclusions.length, 1);
+
+            assert.deepEqual(exclusions[0], {
+                provider: "Wise",
+                fromCurrency: "NGN",
+                toCurrency: target,
+                status: "unsupported",
+                eligible: false,
+                allowEstimate: false,
+                reason:
+                    "Wise does not currently support this currency corridor.",
+            });
+
+            assert.ok(
+                !result.unavailableProviders.includes("Wise")
+            );
+
+            assert.ok(
+                !result.quotes.some(
+                    (quote) => quote.provider === "Wise"
+                )
+            );
+
+            assert.equal(wiseCalls, 1);
+        }
+    );
+}
+
+const wiseGenericFailureScenarios = [
+    ["unrelated HTTP 422", 422, {
+        errors: [{ code: "error.amount.invalid" }],
+    }],
+    ["empty HTTP 422 errors", 422, { errors: [] }],
+    ["HTTP 400", 400, {
+        code: "error.route.not.supported",
+    }],
+    ["HTTP 429", 429, {
+        code: "error.route.not.supported",
+    }],
+    ["HTTP 500", 500, {
+        code: "error.route.not.supported",
+    }],
+    ["HTTP 503", 503, {
+        code: "error.route.not.supported",
+    }],
+];
+
+for (const [label, status, body] of wiseGenericFailureScenarios) {
+    test(
+        "engine keeps Wise unavailable for " + label,
+        async () => {
+            const defaultFetch = globalThis.fetch;
+
+            globalThis.fetch = async (url, options) => {
+                if (new URL(String(url)).hostname === "api.wise.com") {
+                    wiseCalls++;
+                    return Response.json(body, { status });
+                }
+
+                return defaultFetch(url, options);
+            };
+
+            const result = await getProviderQuotes(
+                "NGN", "CAD", 1000000
+            );
+
+            assert.ok(
+                result.unavailableProviders.includes("Wise")
+            );
+
+            assert.ok(
+                !result.excludedProviders.some(
+                    (item) => item.provider === "Wise"
+                )
+            );
+
+            assert.ok(
+                !result.quotes.some(
+                    (quote) => quote.provider === "Wise"
+                )
+            );
+
+            assert.equal(wiseCalls, 1);
+        }
+    );
+}
+
+test("engine keeps Wise unavailable after malformed HTTP 422 JSON", async () => {
+    const defaultFetch = globalThis.fetch;
+
+    globalThis.fetch = async (url, options) => {
+        if (new URL(String(url)).hostname === "api.wise.com") {
+            wiseCalls++;
+            return new Response("Invalid JSON", {
+                status: 422,
+            });
+        }
+
+        return defaultFetch(url, options);
+    };
+
+    const result = await getProviderQuotes(
+        "NGN", "CAD", 1000000
+    );
+
+    assert.ok(
+        result.unavailableProviders.includes("Wise")
+    );
+
+    assert.ok(
+        !result.excludedProviders.some(
+            (item) => item.provider === "Wise"
+        )
+    );
+
+    assert.ok(
+        !result.quotes.some(
+            (quote) => quote.provider === "Wise"
+        )
+    );
+
+    assert.equal(wiseCalls, 1);
+});
+
+test("engine restores Wise when a rejected corridor becomes supported", async () => {
+    const defaultFetch = globalThis.fetch;
+
+    globalThis.fetch = async (url, options) => {
+        if (new URL(String(url)).hostname === "api.wise.com") {
+            wiseCalls++;
+
+            return Response.json({
+                errors: [{
+                    code: "error.route.not.supported",
+                }],
+            }, { status: 422 });
+        }
+
+        return defaultFetch(url, options);
+    };
+
+    const rejected = await getProviderQuotes(
+        "NGN", "CAD", 1000000
+    );
+
+    assert.ok(
+        rejected.excludedProviders.some(
+            (item) =>
+                item.provider === "Wise" &&
+                item.status === "unsupported"
+        )
+    );
+
+    assert.ok(
+        !rejected.quotes.some(
+            (quote) => quote.provider === "Wise"
+        )
+    );
+
+    globalThis.fetch = defaultFetch;
+
+    const recovered = await getProviderQuotes(
+        "NGN", "CAD", 1000000
+    );
+
+    const quote = recovered.quotes.find(
+        (item) => item.provider === "Wise"
+    );
+
+    assert.ok(quote);
+    assert.equal(quote.isLive, true);
+    assert.equal(quote.quoteType, "live");
+    assert.equal(quote.freshnessStatus, "fresh");
+    assert.equal(
+        quote.eligibilityStatus,
+        "live_quote_available"
+    );
+
+    assert.ok(
+        !recovered.excludedProviders.some(
+            (item) => item.provider === "Wise"
+        )
+    );
+
+    assert.ok(
+        !recovered.unavailableProviders.includes("Wise")
+    );
+
+    assert.equal(wiseCalls, 2);
+});

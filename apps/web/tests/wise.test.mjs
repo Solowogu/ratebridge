@@ -8,7 +8,10 @@ import {
 
 import assert from "node:assert/strict";
 
-const { getWiseQuote } = await import(
+const {
+    getWiseQuote,
+    WiseUnsupportedCorridorError,
+} = await import(
     "../app/lib/providers/wise.ts"
 );
 
@@ -965,4 +968,144 @@ test("Wise preserves pricing when rate freshness is unknown", async () => {
     assert.equal(quote.isLive, true);
     assert.equal(quote.quoteType, "live");
     assert.equal(quote.freshnessStatus, "unknown");
+});
+
+
+for (const target of ["CAD", "USD", "GBP", "EUR"]) {
+    test(
+        "Wise classifies explicit route rejection for NGN-" + target,
+        async () => {
+            mockWiseResponse({
+                errors: [{
+                    code: "error.route.not.supported",
+                    message: "Unsupported route",
+                    arguments: [{
+                        source: "NGN",
+                        target,
+                    }],
+                }],
+            }, 422);
+
+            await assert.rejects(
+                () => getWiseQuote("NGN", target, 1000000),
+                WiseUnsupportedCorridorError
+            );
+
+            assert.equal(fetchCalls, 1);
+        }
+    );
+}
+
+test("Wise recognizes a top-level unsupported route code", async () => {
+    mockWiseResponse({
+        code: "error.route.not.supported",
+    }, 422);
+
+    await assert.rejects(
+        () => getWiseQuote("NGN", "CAD", 1000000),
+        WiseUnsupportedCorridorError
+    );
+});
+
+const genericWiseFailures = [
+    ["unrelated validation error", 422, {
+        errors: [{ code: "error.amount.invalid" }],
+    }],
+    ["similar but incorrect error code", 422, {
+        errors: [{ code: "error.route.not.supported.extra" }],
+    }],
+    ["message without exact error code", 422, {
+        errors: [{ message: "error.route.not.supported" }],
+    }],
+    ["empty error array", 422, { errors: [] }],
+    ["malformed error entries", 422, {
+        errors: [null, 123, "error.route.not.supported"],
+    }],
+    ["null response", 422, null],
+    ["HTTP 400", 400, {
+        code: "error.route.not.supported",
+    }],
+    ["HTTP 429", 429, {
+        code: "error.route.not.supported",
+    }],
+    ["HTTP 503", 503, {
+        code: "error.route.not.supported",
+    }],
+];
+
+for (const [label, status, body] of genericWiseFailures) {
+    test("Wise preserves generic failure for " + label, async () => {
+        mockWiseResponse(body, status);
+
+        await assert.rejects(
+            () => getWiseQuote("NGN", "CAD", 1000000),
+            (error) => {
+                assert.ok(error instanceof Error);
+                assert.ok(
+                    !(error instanceof WiseUnsupportedCorridorError)
+                );
+                assert.match(error.message, /HTTP/);
+                return true;
+            }
+        );
+    });
+}
+
+test("Wise does not classify malformed HTTP 422 JSON as unsupported", async () => {
+    globalThis.fetch = async () =>
+        new Response("Invalid JSON", { status: 422 });
+
+    await assert.rejects(
+        () => getWiseQuote("NGN", "CAD", 1000000),
+        (error) => {
+            assert.ok(error instanceof Error);
+            assert.ok(
+                !(error instanceof WiseUnsupportedCorridorError)
+            );
+            assert.match(error.message, /HTTP 422/);
+            return true;
+        }
+    );
+});
+
+test("Wise retries a previously unsupported corridor successfully", async () => {
+    mockWiseResponse({
+        errors: [{
+            code: "error.route.not.supported",
+        }],
+    }, 422);
+
+    await assert.rejects(
+        () => getWiseQuote("NGN", "CAD", 1000000),
+        WiseUnsupportedCorridorError
+    );
+
+    mockWiseResponse(createValidQuote({
+        rate: 0.001,
+        sourceCurrency: "NGN",
+        targetCurrency: "CAD",
+        sourceAmount: 1000000,
+        paymentOptions: [{
+            disabled: false,
+            payIn: "BANK_TRANSFER",
+            payOut: "BANK_TRANSFER",
+            sourceCurrency: "NGN",
+            targetCurrency: "CAD",
+            sourceAmount: 1000000,
+            targetAmount: 995,
+            formattedEstimatedDelivery: "Within minutes",
+            fee: { total: 5000 },
+        }],
+    }));
+
+    const quote = await getWiseQuote(
+        "NGN", "CAD", 1000000
+    );
+
+    assert.equal(quote.provider, "Wise");
+    assert.equal(quote.quoteType, "live");
+    assert.equal(quote.isLive, true);
+    assert.equal(quote.recipientReceives, 995);
+    assert.equal(quote.freshnessStatus, "fresh");
+    assert.equal(fetchCalls, 2);
 });

@@ -1,4 +1,7 @@
-import { getWiseQuote } from "./wise";
+import {
+  getWiseQuote,
+  WiseUnsupportedCorridorError,
+} from "./wise";
 // import { getOFXQuote } from "./ofx";
 import { getXEQuote } from "./xe";
 import { getRemitlyQuote } from "./remitly";
@@ -231,6 +234,25 @@ export async function getProviderQuotes(
       quotes.push(result.value);
     } else {
       const providerName = activeAdapters[index].name;
+
+      if (
+        providerName === "Wise" &&
+        result.reason instanceof WiseUnsupportedCorridorError
+      ) {
+        excludedProviders.push({
+          provider: providerName,
+          fromCurrency,
+          toCurrency,
+          status: "unsupported",
+          eligible: false,
+          allowEstimate: false,
+          reason:
+            "Wise does not currently support this currency corridor.",
+        });
+
+        return;
+      }
+
       unavailableProviders.push(providerName);
 
       console.error("Provider adapter failed:", {

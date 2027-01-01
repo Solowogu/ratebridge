@@ -1869,3 +1869,405 @@ test("API refuses NGN recommendation tokens when no eligible live quote remains"
         ));
     }
 });
+
+
+for (const target of ["CAD", "USD", "GBP", "EUR"]) {
+    test(
+        "API excludes Wise after explicit route rejection for NGN-" + target,
+        async () => {
+            const defaultFetch = globalThis.fetch;
+
+            globalThis.fetch = async (url, options) => {
+                if (new URL(String(url)).hostname === "api.wise.com") {
+                    wiseCalls++;
+
+                    return Response.json({
+                        errors: [{
+                            code: "error.route.not.supported",
+                            arguments: [{
+                                source: "NGN",
+                                target,
+                            }],
+                        }],
+                    }, { status: 422 });
+                }
+
+                return defaultFetch(url, options);
+            };
+
+            const { status, data } = await requestQuotes({
+                fromCurrency: "NGN",
+                toCurrency: target,
+                amount: 1000000,
+            });
+
+            assert.equal(status, 200);
+            assert.equal(data.success, true);
+
+            const exclusions = data.excludedProviders.filter(
+                (item) => item.provider === "Wise"
+            );
+
+            assert.equal(exclusions.length, 1);
+
+            assert.deepEqual(exclusions[0], {
+                provider: "Wise",
+                fromCurrency: "NGN",
+                toCurrency: target,
+                status: "unsupported",
+                eligible: false,
+                allowEstimate: false,
+                reason:
+                    "Wise does not currently support this currency corridor.",
+            });
+
+            assert.ok(
+                !data.unavailableProviders.includes("Wise")
+            );
+
+            assert.ok(
+                !data.quotes.some(
+                    (quote) => quote.provider === "Wise"
+                )
+            );
+
+            assert.equal(data.recommendationToken, null);
+            assert.equal(wiseCalls, 1);
+        }
+    );
+}
+
+const wiseApiGenericFailures = [
+    ["unrelated HTTP 422", 422, {
+        errors: [{ code: "error.amount.invalid" }],
+    }],
+    ["HTTP 429", 429, {
+        code: "error.route.not.supported",
+    }],
+    ["HTTP 500", 500, {
+        code: "error.route.not.supported",
+    }],
+    ["HTTP 503", 503, {
+        code: "error.route.not.supported",
+    }],
+];
+
+for (const [label, statusCode, body] of wiseApiGenericFailures) {
+    test("API keeps Wise unavailable for " + label, async () => {
+        const defaultFetch = globalThis.fetch;
+
+        globalThis.fetch = async (url, options) => {
+            if (new URL(String(url)).hostname === "api.wise.com") {
+                wiseCalls++;
+
+                return Response.json(body, {
+                    status: statusCode,
+                });
+            }
+
+            return defaultFetch(url, options);
+        };
+
+        const { status, data } = await requestQuotes({
+            fromCurrency: "NGN",
+            toCurrency: "CAD",
+            amount: 1000000,
+        });
+
+        assert.equal(status, 200);
+        assert.equal(data.success, true);
+
+        assert.ok(
+            data.unavailableProviders.includes("Wise")
+        );
+
+        assert.ok(
+            !data.excludedProviders.some(
+                (item) => item.provider === "Wise"
+            )
+        );
+
+        assert.ok(
+            !data.quotes.some(
+                (quote) => quote.provider === "Wise"
+            )
+        );
+
+        assert.equal(data.recommendationToken, null);
+        assert.equal(wiseCalls, 1);
+    });
+}
+
+test("API keeps Wise unavailable after malformed HTTP 422 JSON", async () => {
+    const defaultFetch = globalThis.fetch;
+
+    globalThis.fetch = async (url, options) => {
+        if (new URL(String(url)).hostname === "api.wise.com") {
+            wiseCalls++;
+
+            return new Response("Invalid JSON", {
+                status: 422,
+            });
+        }
+
+        return defaultFetch(url, options);
+    };
+
+    const { status, data } = await requestQuotes({
+        fromCurrency: "NGN",
+        toCurrency: "CAD",
+        amount: 1000000,
+    });
+
+    assert.equal(status, 200);
+    assert.equal(data.success, true);
+
+    assert.ok(
+        data.unavailableProviders.includes("Wise")
+    );
+
+    assert.ok(
+        !data.excludedProviders.some(
+            (item) => item.provider === "Wise"
+        )
+    );
+
+    assert.ok(
+        !data.quotes.some(
+            (quote) => quote.provider === "Wise"
+        )
+    );
+
+    assert.equal(data.recommendationToken, null);
+    assert.equal(wiseCalls, 1);
+});
+
+test("API restores Wise when a rejected corridor becomes supported", async () => {
+    const defaultFetch = globalThis.fetch;
+
+    globalThis.fetch = async (url, options) => {
+        if (new URL(String(url)).hostname === "api.wise.com") {
+            wiseCalls++;
+
+            return Response.json({
+                errors: [{
+                    code: "error.route.not.supported",
+                }],
+            }, { status: 422 });
+        }
+
+        return defaultFetch(url, options);
+    };
+
+    const body = {
+        fromCurrency: "NGN",
+        toCurrency: "CAD",
+        amount: 1000000,
+    };
+
+    const rejected = await requestQuotes(body);
+
+    assert.equal(rejected.status, 200);
+    assert.equal(rejected.data.success, true);
+
+    assert.ok(
+        rejected.data.excludedProviders.some(
+            (item) =>
+                item.provider === "Wise" &&
+                item.status === "unsupported"
+        )
+    );
+
+    assert.equal(rejected.data.recommendationToken, null);
+
+    globalThis.fetch = defaultFetch;
+
+    const recovered = await requestQuotes(body);
+
+    assert.equal(recovered.status, 200);
+    assert.equal(recovered.data.success, true);
+
+    const quote = recovered.data.quotes.find(
+        (item) => item.provider === "Wise"
+    );
+
+    assert.ok(quote);
+    assert.equal(quote.isLive, true);
+    assert.equal(quote.quoteType, "live");
+    assert.equal(quote.freshnessStatus, "fresh");
+    assert.equal(
+        quote.eligibilityStatus,
+        "live_quote_available"
+    );
+
+    assert.ok(
+        !recovered.data.excludedProviders.some(
+            (item) => item.provider === "Wise"
+        )
+    );
+
+    assert.ok(
+        !recovered.data.unavailableProviders.includes("Wise")
+    );
+
+    assert.equal(recovered.data.recommendationToken, null);
+    assert.equal(wiseCalls, 2);
+});
+
+
+for (const target of ["CAD", "USD", "GBP", "EUR"]) {
+    test(
+        "Authenticated API refuses Wise recommendation for NGN-" + target,
+        async (t) => {
+            configureAuthSecret(t);
+
+            const defaultFetch = globalThis.fetch;
+
+            globalThis.fetch = async (url, options) => {
+                if (new URL(String(url)).hostname === "api.wise.com") {
+                    wiseCalls++;
+
+                    return Response.json({
+                        errors: [{
+                            code: "error.route.not.supported",
+                        }],
+                    }, { status: 422 });
+                }
+
+                return defaultFetch(url, options);
+            };
+
+            const result = await requestAuthorizedQuotes({
+                fromCurrency: "NGN",
+                toCurrency: target,
+                amount: 1000000,
+                referenceRateToken: createApiSnapshot({
+                    fromCurrency: "NGN",
+                    toCurrency: target,
+                    rate: 0.001,
+                    source: "Test reference rate",
+                }),
+            });
+
+            assertApiUnauthorized(
+                result,
+                "no_eligible_live_quote"
+            );
+
+            const exclusions =
+                result.data.excludedProviders.filter(
+                    item => item.provider === "Wise"
+                );
+
+            assert.equal(exclusions.length, 1);
+            assert.equal(exclusions[0].status, "unsupported");
+            assert.equal(exclusions[0].eligible, false);
+            assert.equal(exclusions[0].allowEstimate, false);
+            assert.equal(exclusions[0].fromCurrency, "NGN");
+            assert.equal(exclusions[0].toCurrency, target);
+
+            assert.ok(
+                !result.data.unavailableProviders.includes("Wise")
+            );
+
+            assert.ok(
+                !result.data.quotes.some(
+                    quote => quote.provider === "Wise"
+                )
+            );
+
+            assert.ok(
+                result.data.quotes.every(
+                    quote =>
+                        quote.isLive === false &&
+                        quote.quoteType === "estimated"
+                )
+            );
+
+            assert.equal(
+                result.headers.get("cache-control"),
+                "no-store"
+            );
+
+            assert.equal(wiseCalls, 1);
+        }
+    );
+}
+
+test("Authenticated API restores Wise recommendation after corridor recovery", async (t) => {
+    configureAuthSecret(t);
+
+    const defaultFetch = globalThis.fetch;
+
+    globalThis.fetch = async (url, options) => {
+        if (new URL(String(url)).hostname === "api.wise.com") {
+            wiseCalls++;
+
+            return Response.json({
+                errors: [{
+                    code: "error.route.not.supported",
+                }],
+            }, { status: 422 });
+        }
+
+        return defaultFetch(url, options);
+    };
+
+    const body = {
+        fromCurrency: "NGN",
+        toCurrency: "CAD",
+        amount: 1000000,
+        referenceRateToken: createApiSnapshot({
+            fromCurrency: "NGN",
+            toCurrency: "CAD",
+            rate: 0.001,
+            source: "Test reference rate",
+        }),
+    };
+
+    const rejected = await requestAuthorizedQuotes(body);
+
+    assertApiUnauthorized(
+        rejected,
+        "no_eligible_live_quote"
+    );
+
+    assert.ok(
+        rejected.data.excludedProviders.some(
+            item =>
+                item.provider === "Wise" &&
+                item.status === "unsupported"
+        )
+    );
+
+    globalThis.fetch = defaultFetch;
+
+    const recovered = await requestAuthorizedQuotes(body);
+
+    const payload = assertApiAuthorized(recovered);
+
+    assert.equal(payload.fromCurrency, "NGN");
+    assert.equal(payload.toCurrency, "CAD");
+    assert.equal(payload.amount, 1000000);
+    assert.equal(payload.referenceRate, 0.001);
+    assert.equal(payload.quote.provider, "Wise");
+    assert.equal(payload.quote.quoteType, "live");
+    assert.equal(payload.quote.isLive, true);
+
+    assert.ok(
+        !recovered.data.excludedProviders.some(
+            item => item.provider === "Wise"
+        )
+    );
+
+    assert.ok(
+        !recovered.data.unavailableProviders.includes("Wise")
+    );
+
+    assert.equal(
+        recovered.headers.get("cache-control"),
+        "no-store"
+    );
+
+    assert.equal(wiseCalls, 2);
+});

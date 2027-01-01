@@ -6,6 +6,41 @@ import {
   LIVE_QUOTE_MAX_AGE_MS,
 } from "./freshness";
 
+export class WiseUnsupportedCorridorError extends Error {
+  constructor() {
+    super("Wise does not currently support this currency corridor.");
+    this.name = "WiseUnsupportedCorridorError";
+  }
+}
+
+function isUnsupportedWiseRoute(data: unknown): boolean {
+  if (
+    typeof data !== "object" ||
+    data === null ||
+    Array.isArray(data)
+  ) {
+    return false;
+  }
+
+  const body = data as Record<string, unknown>;
+
+  if (body.code === "error.route.not.supported") {
+    return true;
+  }
+
+  return (
+    Array.isArray(body.errors) &&
+    body.errors.some(
+      (error: unknown) =>
+        typeof error === "object" &&
+        error !== null &&
+        !Array.isArray(error) &&
+        (error as Record<string, unknown>).code ===
+          "error.route.not.supported"
+    )
+  );
+}
+
 type WisePaymentOption = {
   disabled?: boolean;
   payIn?: string;
@@ -107,6 +142,16 @@ export async function getWiseQuote(
   }
 
   if (!response.ok) {
+    if (response.status === 422) {
+      const errorBody: unknown = await response
+        .json()
+        .catch(() => null);
+
+      if (isUnsupportedWiseRoute(errorBody)) {
+        throw new WiseUnsupportedCorridorError();
+      }
+    }
+
     console.error("Wise quote request failed:", {
       provider: "Wise",
       status: response.status,
